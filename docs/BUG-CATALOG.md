@@ -42,3 +42,13 @@ names a test that does not exist. The last column has the form `tests/<file>.py:
 | 35 | A link in the skills folder reached a skill with no block rule | Wave 2 review, pass 2 | tests/test_roles.py::TestHomesJoin.test_link_in_the_skills_folder_is_refused |
 | 36 | A helper named like an agent overwrote that agent's file in the run folder | Wave 2 review, pass 2 | tests/test_generator.py::TestBlockRules.test_helper_named_like_an_agent_is_refused |
 | 37 | Three copies of `## Round 1` counted as three review rounds | Wave 2 review, pass 2 | tests/test_roles.py::TestRoleFormat.test_round_numbers_must_run_in_order |
+| 38 | One bad crash log line stopped the failed-jobs run and replayed earlier lines | Wave 3 review | tests/test_job_failures.py::TestOtherOwners.test_one_bad_line_never_stops_or_replays_the_others |
+| 39 | Failed runs filed their new tasks again on every retry; runs could file hand-offs, checker or job-failure tasks | Wave 3 review | tests/test_leads.py::TestNewTasksFromResults.test_failed_runs_file_nothing_and_project_checker_and_twin_tasks_are_refused |
+| 40 | `dev-task` passed on a repo inside the run folder, or on fake or identical screenshots | Wave 3 review | tests/test_proofs.py::TestProofsFiveToSeven.test_dev_task_refuses_a_repo_in_the_run_folder_fake_or_same_screenshots |
+| 41 | A chat task with no goal text crashed the router | Wave 3 review | tests/test_flow_add_ways.py::TestAddWays.test_chat_with_no_goal_or_the_job_failure_kind_is_refused_with_a_record |
+| 42 | A hand-off check that raised stopped every run in the tick | Wave 3 review | tests/test_handoff.py::TestHandoff.test_a_raising_check_goes_to_a_person_and_other_runs_still_start |
+| 43 | "no tests passed" in a project status file closed a hand-off | Wave 3 review | tests/test_proofs.py::TestProofsFiveToSeven.test_handoff_done_refuses_negated_lines |
+| 44 | A hand-off task took any check or kind, and could stay open for good | Wave 3 build | tests/test_handoff.py::TestHandoff.test_hand_off_takes_no_other_check_or_kind |
+| 45 | Tasks filed by runs could chain with no depth limit | Wave 3 review, pass 2 | tests/test_leads.py::TestNewTasksFromResults.test_tasks_filed_by_runs_stop_three_deep |
+| 46 | An interrupted run-now left its task `taken` | Wave 3 review | tests/test_leads.py::TestNewTasksFromResults.test_run_now_interrupted_never_leaves_the_task_taken |
+| 47 | A rotated crash log that already grew past the saved offset was read from the middle of a line | Wave 3 review, pass 2 | tests/test_job_failures.py::TestOneOpenTaskPerJob.test_rotated_log_that_already_grew_past_the_offset_is_read_from_the_start |

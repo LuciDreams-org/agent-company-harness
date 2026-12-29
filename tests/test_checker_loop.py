@@ -41,6 +41,17 @@ class TestCheckerLoop(CompanyTest):
         verdicts = list(records.read(self.company, task_id=task_id, kind="verdict"))
         self.assertEqual([v["ended"] for v in verdicts], ["pass"])
 
+    def test_auto_publish_kind_skips_review_for_that_kind_only(self):
+        toml = self.company / "company.toml"
+        toml.write_text(toml.read_text().replace('auto_publish_kind = ""', 'auto_publish_kind = "newsletter"'))
+        self.plan({"news3": [done_step()], "guide3": [done_step()]})
+        news = self.add("news3")
+        guide = self.ach("task", "add", "--agent", "content-writer", "--title", "guide3",
+                         "--kind", "product-guide").stdout.strip()
+        tick.tick(self.company, wait=True)
+        self.assertEqual(self.task(news)["state"], "done")
+        self.assertEqual(self.task(guide)["state"], "review")
+
     def test_publishing_task_never_closes_without_a_verdict(self):
         self.plan({"news2": [done_step()]})
         task_id = self.add("news2")

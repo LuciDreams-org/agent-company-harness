@@ -18,7 +18,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from harness import proofs, records
-from harness.board import db
+from harness.board import actions, db
 from harness.board import tasks as board
 from harness.company.table import Company, CompanyError, load
 from harness.generator import build
@@ -30,6 +30,7 @@ CHECKER = "checker"
 SET_ASIDE_AFTER = 2  # fails, or repeats of the same output (design section 3, item 8)
 RESULT_STATUSES = ("done", "blocked", "question")
 MAX_NOTES = 3
+MAX_NEW_TASKS = 5  # per run: a run cannot flood the board
 TIMEOUT_EXIT = 124
 RUNNER_FILES = frozenset({"prompt.md", "result.json", "transcript.jsonl", "stderr.txt", "mcp.json",
                           "prompt-seen.md"})
@@ -227,7 +228,7 @@ def finish_maker(conn, company: Company, task: dict, run_id: str, run_dir: Path,
     if not check:
         return _move(conn, company, task, "needs_person", "no fitting check: a person must confirm", run_id)
     ctx = proofs.CheckContext(company=company.root, task=task, run_dir=run_dir, result=result,
-                              test_command=company.test_command)
+                              test_command=company.test_command, adapters=dict(company.adapters))
     started = time.monotonic()
     verdict = proofs.run_check(check, ctx)
     records.write(company.root, "check", who="runner", what=f"check {check}", task_id=task["id"], run_id=run_id,
@@ -304,7 +305,16 @@ def _run(conn, company: Company, task: dict, checker: bool) -> RunOutcome:
         records.write(company.root, "note", who="runner", what=f"run ended but the task moved meanwhile: {exc}",
                       task_id=task["id"], run_id=run_id, detail={"layer": "runner"})
         state, reason = current["state"], current["state_reason"]
-    return RunOutcome(task["id"], run_id, exit_code, duration, state, reason, _read_any_result(run_dir))
+    result = _read_any_result(run_dir)
+    new_tasks = result.get("new_tasks")
+    # Filed only when the work counted: a failed or refused run goes back to open and would file them again.
+    counted = ("done", "review", "needs_person") if not checker else ("done", "open", "needs_person")
+    if exit_code == 0 and state in counted and isinstance(new_tasks, list) and new_tasks:
+        actions.file_new_tasks(conn, company, task, agent, new_tasks[:MAX_NEW_TASKS])
+        if len(new_tasks) > MAX_NEW_TASKS:
+            records.write(company.root, "message", who="runner", task_id=task["id"],
+                          what=f"{len(new_tasks) - MAX_NEW_TASKS} more new tasks refused: at most {MAX_NEW_TASKS} a run")
+    return RunOutcome(task["id"], run_id, exit_code, duration, state, reason, result)
 
 
 def run_task(company_root: Path, task_id: str, *, checker: bool = False) -> RunOutcome:

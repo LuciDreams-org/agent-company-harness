@@ -13,7 +13,8 @@ from pathlib import Path
 
 # Part modules that provide commands. A module is added here when its part is built.
 COMMAND_MODULES: list[str] = ["harness.board.cli", "harness.runner.cli", "harness.company.cli",
-                               "harness.generator.cli", "harness.roles.cli"]
+                               "harness.generator.cli", "harness.roles.cli", "harness.jobs.cli",
+                               "harness.chat.cli", "harness.sitecheck.cli"]
 
 
 class UsageError(ValueError):

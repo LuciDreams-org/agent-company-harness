@@ -16,7 +16,7 @@ The shape is frozen. Later versions of the harness add fields. They never rename
 | 2 | `owners` | yes | List of `{ name, chat_users }`. Only owners approve or deny actions. |
 | 3 | `skills_dir` | no, `skills` | The skills folder, inside the company folder. The skill loop writes only here. |
 | 4 | `scheduler_file` | no, `jobs.toml` | The scheduler file. |
-| 5 | `crash_log` | no, `state/crash.jsonl` | The scheduler's crash log (JSON lines). |
+| 5 | `crash_log` | no, `state/crash.jsonl` | The scheduler's crash log: one line per failure, `{"job": "<name>", "ts": "<ISO time>", "exit": <code>, "output": "<last lines>"}`. `ach jobs failures` reads it. |
 | 6 | `runs_dir` | no, `state/runs` | Where each run gets its own empty folder. Must have no Claude Code rules file above it (section 7). |
 | 7 | `auto_publish_kind` | no | One kind of work that publishes on its own automated gate instead of the checker. |
 | 8 | `skill_loop` | no, `true` | Switch the nightly skill loop off with `false`. |
@@ -82,6 +82,11 @@ One block per connected service (an MCP server).
 
 Allowed values of `home`: an agent name; `lead:<lead>`; `shared`; `owner-session` (the owners' chat only, goes
 to no agent); `project:<folder>` (outside the roster). Every skill, rule and job has exactly one home.
+
+A `project:<folder>` lives at `<company>/projects/<folder>` (make it a link if the project sits elsewhere).
+A task for it is a hand-off: no agent runs it, and each runner tick checks the project's
+`docs/BUILD-STATUS.md`. The task closes when that file starts with `STATUS: DONE` and has a line
+`- <task id>: tests passed` or `- <task id>: <what was built>, tests passed`, with no negation in it.
 
 ## 7. Where runs happen
 

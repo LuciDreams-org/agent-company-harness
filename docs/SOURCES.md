@@ -19,6 +19,9 @@ pattern are marked "own design".
 | 8 | `harness/generator` | Agent files with a header (name, description, tools, model) and a body; a short listed tier of skills and a library reached by path | The SDD harness agent files and its two-tier skill sync with a manifest | Everything is made from one company table; block rules are generated `Read(...)` and `Edit(...)` deny entries; a drift check compares the files on disk with a fresh run. |
 | 9 | `harness/roles` | Six-part agent prompt (role, mission, protocol, constraints, fallback, output) | The SDD harness agent files | A format check and a review log with rounds; the final level also needs a dry run of the current file. |
 | 10 | `harness/install` | Project-only install that leaves machine-wide state alone | The SDD harness setup notes on scoped installs | Copy only, inside one folder, with a manifest; never touches the machine. |
+| 11 | `harness/jobs` | Own design. The design asks that a failed scheduled job becomes one task for its owner. | - | Reads the scheduler's crash log from a saved offset; one open task per job. |
+| 12 | `harness/chat` | Own design. A small router in front of an existing chat bridge. | - | One regular expression per command; the chat user maps to an owner or lead through the company table. |
+| 13 | `harness/sitecheck` | Desktop and phone screenshots of a changed page before it ships | The SDD harness dev workflow rule that web work gets screenshots at two widths | One command, run through a browser launcher named in an environment variable; fails with UNPROVEN without one. |
 
 ## Vendored files
 

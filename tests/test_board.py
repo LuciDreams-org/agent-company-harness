@@ -44,6 +44,23 @@ class TestBoard(CompanyTest):
             thread.join()
         self.assertEqual(wins.count(True), 1)
 
+    def test_two_ticks_never_start_two_checker_runs_for_one_task(self):
+        from harness.runner import tick
+
+        task = self.add()
+        conn = db.connect(self.company)
+        try:
+            conn.execute("UPDATE tasks SET state = 'review' WHERE id = ?", (task["id"],))
+        finally:
+            conn.close()
+        claims = []
+        threads = [threading.Thread(target=lambda: claims.extend(tick.claim(self.company))) for _ in range(6)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+        self.assertEqual(claims, [(task["id"], True)])
+
     def test_one_open_task_per_job(self):
         self.add(job_name="stock-sync", agent="ops")
         with self.assertRaises(board.DuplicateJobTask):

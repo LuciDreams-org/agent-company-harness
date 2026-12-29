@@ -10,7 +10,7 @@ written with one append call, so runs in parallel never mix lines. Lines are nev
 | # | Field | Meaning |
 |---|---|---|
 | 1 | `ts` | Time in UTC, ISO 8601. |
-| 2 | `kind` | `task`, `message`, `run_end`, `check`, `verdict`, `approval`, `skill_use`, `skill_update`, `note`, `chat_route`, `routing`, `tool_failure`. |
+| 2 | `kind` | `task`, `message`, `run_end`, `check`, `verdict`, `approval`, `skill_use`, `skill_update`, `note`, `chat_route`, `routing`, `tool_failure`, `job_failure`. |
 | 3 | `task_id`, `run_id` | Links to the task and the run. Empty when not about one. |
 | 4 | `who` | Who acted: an agent, `runner`, `owner:<name>`, `lead:<name>`, `job:<name>`. |
 | 5 | `what` | One line on what happened. For a message, the message. |
