@@ -1,0 +1,20 @@
+# SDD harness — local-only, never committed
+.claude/
+specs/
+CLAUDE.md
+AGENTS.md
+ERRORS.md
+.sdd-loop/
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+.ruff_cache/
+# build-loop steering files and reference copies: local only
+reference/
+docs/REQUIREMENTS.md
+docs/ANSWERS.md
+docs/BUILD-STATUS.md
+docs/QUESTIONS.md
+.mcp.json
+PROJECT_STACK.md
