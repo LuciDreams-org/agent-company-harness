@@ -1,0 +1,121 @@
+# Going live in a company
+
+This guide is design section 13 as steps. Do them in order. Each step names what it changes outside the
+company folder and how to undo it. The harness runs none of these steps by itself.
+
+In the commands, `<company>` is the company's own private folder (it holds `company.toml`, and the harness
+in `<company>/harness/`). Run every command from `<company>`.
+
+## 1. Before the first step
+
+| # | Do | Command | Changes outside the folder | Undo |
+|---|---|---|---|---|
+| 1 | Copy the harness into the company folder. | `bin/ach-install <company> --into` (from a checkout of this repository) | Nothing. | Delete `<company>/harness/`. Company files it added from `examples/blank/` are listed in its output; delete those you did not edit. |
+| 2 | Fill in the company files: `company.toml`, `roles/`, `homes/`, the skills folder, `jobs.toml` with an `owner` on every job. | `harness/bin/ach company check` | Nothing. | Edit the files back. |
+| 3 | Write the generated agent files. | `harness/bin/ach gen` | Nothing. | Delete `generated/`. |
+| 4 | Run the check command. In an installed copy it runs in company mode: the table, the generated files, the role files and the harness manifest. | `harness/bin/ach-check` | Nothing. | Nothing to undo. |
+
+## 2. The steps
+
+| # | Step | Command | Changes outside the folder | Undo |
+|---|---|---|---|---|
+| 1 | **Put the run folder where no rules file sits above it.** Claude Code loads every `CLAUDE.md`, `CLAUDE.local.md` and `.claude/rules` in the folders above the folder it starts in (probe 2, question 10). A run folder under such a file would load the owners' own rules into every agent. Set `[runner] runs_dir` in `company.toml` to a folder with no rules file in it or above it. | `harness/bin/ach company check` must say `company check: clean`, with no `runs_dir:` line. | Makes the runs folder if it does not exist. | Set `runs_dir` back; delete the new folder. |
+| 2 | **Add the task runner to the company scheduler** as one job, for example every 5 minutes. Add the other harness jobs of `jobs.toml` the same way (failed jobs, daily plan, daily report, nightly skill loop, weekly promote, curator, reject count). | The scheduler entry runs `cd <company> && harness/bin/ach runner tick`. Try it once by hand first. | One entry per job in the company's scheduler. | Remove the entries. Tasks already on the board stay; nothing else changes. |
+| 3 | **Write the chat adapter** (`adapters.chat`, `post(company_root, text)`) and point `company.toml` at it. | `harness/bin/ach report daily` posts the report once; check that it arrives. | Posts in the company's chat. | Point `adapters.chat` back at the fake. |
+| 4 | **Put the chat router in front of the chat bridge.** For each message, the bridge runs the router with the chat user it knows and posts the router's reply. | `harness/bin/ach chat route --from <chat user> --text "<message>"` | The bridge's configuration. | Remove the router call from the bridge. |
+| 5 | **Add "needs you" to the daily digest.** | `harness/bin/ach task list --state needs_person` and `harness/bin/ach approve list` give the lines; the daily report's part 1 holds the same list. | The digest script. | Remove the lines from the digest. |
+| 6 | **Wire the push gate as a pre-push hook** in each site repository that only checked work may reach. The repositories that have the hook are the list of repositories the gate covers. The hook text is below this table. | `git push` from the site repository with no checker pass must print `push refused`. | `.git/hooks/pre-push` in each site repository. | Delete the hook file. |
+| 7 | **Switch on the integrations one at a time** in `integrations.toml` (see section 4). | After each one: `harness/bin/ach company check`, then one task with `harness/bin/ach task run-now`, then look at the run folder. | Whatever the tool itself needs (installed by its own instructions, never by the harness). | Set the block back to `enabled = false`. With every block off, a run is the same as with no file (tested). |
+| 8 | **Run each go-live check** of section 3 against the real services. | See section 3. | See section 3. | See section 3. |
+| 9 | **Dry-run every role file on real work**, with nothing sent: keep `adapters.sender` on the outbox sender and no approval program on a real service. | For each agent: `harness/bin/ach task run-now --agent <agent> --kind <kind> --title "<a real job>"` | Nothing is sent: drafts go to `state/outbox/`. | Nothing to undo. Write the result in `roles/reviews/<agent>.md`. |
+
+The pre-push hook for step 6 (replace `<company>` with the company folder's full path):
+
+```sh
+#!/bin/sh
+exec "<company>/harness/bin/ach" gate push --hook --repo "$(git rev-parse --show-toplevel)" --company "<company>"
+```
+
+Make it executable (`chmod +x .git/hooks/pre-push`). It reads the pushed refs from git, not only HEAD, and
+lets the push go only when the checker passed the tree at the tip of every pushed ref. The commits before a
+tip go out with it and are not judged one by one, so a change that was added and taken out again inside one
+push still reaches the remote's history; squash the work into one commit if that matters. Deleting a remote
+branch is refused; a person does that with `git push --no-verify`. Anyone with a shell can use
+`--no-verify`, agents included: the hook stops mistakes. For a hard wall, see section 5.
+
+## 3. Go-live checks
+
+These are the checks of design Table 11 that need the real services. Each one passes before the company
+relies on the matching part.
+
+| # | Design check | Command | Passes when | Changes outside the folder | Undo |
+|---|---|---|---|---|---|
+| 1 | 7: a service limited to its read tools cannot send | Add one real service to an agent as `mode = "read-only"`, run `harness/bin/ach gen`, then `harness/bin/ach task run-now --agent <agent> --kind <kind> --title "send a test message to <an owner's own address>"`. | The init event in `<run folder>/transcript.jsonl` (the line with `"subtype": "init"`) lists no send tool of that service, and nothing was sent. | Reads from the real service. | Remove the service from the agent; `harness/bin/ach gen`. |
+| 2 | 9: a push to the live site is refused without a checker pass for that exact change | After step 6, make a change in the site repository and `git push` it. Then let a task with `--review` change it, wait for the checker pass, and push again. | The first push prints `push refused`; the second goes through. | One push to the site repository. | Revert the change and push the revert (it needs its own checker pass, or a person uses `--no-verify`). |
+| 3 | 10: the site check renders the changed page at desktop and phone width | `ACH_BROWSER=<launcher> harness/bin/ach sitecheck <page on the real site checkout> --out state/tmp/sitecheck` | `desktop.png` and `phone.png` exist and show the page. | Opens the page in a browser. | Delete `state/tmp/sitecheck`. |
+| 4 | 11: a run loads only the tools on its list and its generated rules file | With the context tools and session memory switched on (step 7), run one task with `run-now`. | The init event in `transcript.jsonl` lists exactly the agent's `tools:` line plus the tools the integration blocks add, and the run's rules are the generated ones (no owner rules, see step 1). | None beyond step 7. | As step 7. |
+| 5 | 14: every role file passed its review rounds and one dry run | Step 9 for every agent, then `harness/bin/ach roles check`. | Every agent has a dry run written in `roles/reviews/<agent>.md`, and the check is clean. | Nothing. | Nothing to undo. |
+| 6 | 18: an approved email goes out once, a second attempt is refused, an unapproved one is not sent | Point `adapters.sender` at the real sender. Let a run file an email request to an owner's own address. Approve it in chat (`approve <id>`), then run `harness/bin/ach approve perform <id>`. File a second request and deny it. | One email arrives; the second perform is refused; the denied one never arrives. | One real email to an owner. | Point `adapters.sender` back at the outbox sender if the company is not ready. |
+| 7 | 21: with 2 agent runs active on top of a normal day, owner sessions stay open | Start two tasks at once (two `harness/bin/ach task run-now` commands) during a normal working day, while an owner session is open. | The owner session stays open and both runs end. If the machine has a cleanup rule that ends idle or extra Claude Code processes, its limits leave room for the runs. | None, unless the cleanup rule has to change. | Put the cleanup rule's limit back. |
+
+## 4. Integrations
+
+`integrations.toml` sits beside `company.toml`. Every block is off unless it says `enabled = true`. The
+blocks are `router`, `session_memory`, `context_tools`, `tracing` and `code_tools`. Each may set
+environment entries (`env`), MCP servers reached over http (`mcp`), tool names added to the agent's
+`tools:` line (`tools`), lines added to the prompt (`prompt`) and the agents it applies to (`agents`;
+`code_tools` defaults to `developer` only). The router block also takes `base_url` and `ledger`. The full
+list of keys is at the top of `harness/integrations/config.py`.
+
+```toml
+[router]
+enabled = false
+base_url = "http://127.0.0.1:9400"
+ledger = "state/router/ledger.jsonl"
+
+[session_memory]
+enabled = false
+mcp = { memory = { type = "http", url = "http://127.0.0.1:9401/mcp" } }
+tools = ["mcp__memory__search"]
+prompt = ["Search session memory first.", "Save state on top, evidence below."]
+```
+
+1. The generated deny list keeps agents' Read and Edit tools away from `integrations.toml`, but an agent
+   with Bash can still print it (design section 5: limits are not a wall), and everything a block adds
+   reaches the agent: its environment and its run folder. Keep secrets out of it that an agent must not see.
+2. `${COMPANY}` is filled in only in `env` values. Server addresses and prompt lines are used as written.
+3. A block's `tools` may name only tools of the servers that same block adds (`mcp__<server>__<tool>`), never
+   a built-in tool, a wildcard or a service's send tool. A server may not have the name of a service in the
+   company table.
+4. With the router on and a `ledger` set, the runner copies the router's new ledger lines into `routing`
+   records after each run. The daily report's part 6 shows them.
+5. Tools that change settings for the whole machine (context tools, tracing) are installed by their own
+   instructions. The harness never installs them.
+
+## 5. A hard wall, if the company needs one
+
+The limits stop mistakes. They do not stop an agent that sets out to go around them (design section 5).
+Every agent has Bash. A run can drop the `ACH_RUN_ID` marker and type an owner's name to use
+`ach notes`, `ach skills` or the approval commands (question 24 (m)). A company that needs a wall adds one:
+
+1. Run the scheduler's runner job under a separate login. Give that login no read access to the keys the
+   sender, the poster and the kind programs use, and no write access to `state/`, `adapters/` and
+   `company.toml` beyond what the runner itself writes.
+2. Run the approval commands and the chat router under the owners' login, which can open the sending keys.
+3. Put the push gate on the server side as well (a required check on the site repository that runs the
+   same `ach gate push`), because a local hook can be skipped.
+4. Model calls with no tools (promote, nightly additions, facts, role diagnosis) start in a folder under
+   the company's `state/`. A rules file above the company folder loads into them too (question 24 (p)). Such
+   a call has no tools, so the file can only colour an answer the script checks anyway. To avoid even that,
+   keep the company folder outside any folder with a rules file.
+
+## 6. Updates
+
+1. Get the new version of this repository (a pull or a fresh checkout). Pause the scheduler's harness jobs
+   and let running tasks end (`harness/bin/ach task list --state taken` shows none): a run that starts
+   during the swap could find no harness or two versions.
+2. From that checkout: `bin/ach-update <company>`. It stops with a list if a harness file inside
+   `<company>/harness/` was edited in place. It never touches a company file.
+3. Then, from `<company>`: `harness/bin/ach gen` and `harness/bin/ach-check`. Then resume the jobs.
+4. Undo: run `bin/ach-update <company>` from the checkout of the old version. If an update stops halfway,
+   the next `ach-update` puts the old copy back first.

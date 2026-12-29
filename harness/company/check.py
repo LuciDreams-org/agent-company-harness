@@ -11,6 +11,7 @@ from pathlib import Path
 
 from harness.company.homes import check_home, load_homes
 from harness.company.table import NAME_RE, Company, CompanyError, load
+from harness.integrations import config as integrations
 
 RULES_FILES = ("CLAUDE.md", "CLAUDE.local.md", ".claude/CLAUDE.md", ".claude/rules")
 JOB_FIELDS = {"name": str, "owner": str, "desc": str, "cron": str, "cmd": str, "managed": bool,
@@ -116,6 +117,11 @@ def check(root: Path, *, runs_dir: bool = True) -> list[str]:
         except CompanyError as exc:
             problems.append(str(exc))
     problems += check_jobs(company)
+    try:
+        for agent in company.agents:  # every block, on or off, and every clash between blocks
+            integrations.for_run(company, agent)
+    except integrations.IntegrationError as exc:
+        problems.append(str(exc))
     if runs_dir:
         problems += check_runs_dir(company)
     return problems

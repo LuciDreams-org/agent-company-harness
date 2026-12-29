@@ -1,6 +1,7 @@
 """The one fast check command. Runs every scripted check and exits non-zero on any failure.
 
-Usage: bin/ach-check            default groups, no model call
+Usage: bin/ach-check            default groups, no model call (company mode in an installed copy)
+       bin/ach-check --company <folder>  company mode: table, generated files, role files, manifest
        bin/ach-check --real     tagged real-run suite (needs ACH_REAL_RUNS=1)
        bin/ach-check --browser  tagged browser suite (needs Playwright)
 """
@@ -14,6 +15,8 @@ import sys
 from collections.abc import Callable
 from pathlib import Path
 
+from harness.install.install import InstallError
+from harness.install.update import local_changes
 from harness.selfcheck import catalogs, lints
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -91,13 +94,67 @@ DEFAULT_GROUPS: list[tuple[str, Callable[[], tuple[bool, str]]]] = [
 ]
 
 
+def installed() -> bool:
+    """True in a company's installed copy (`<company>/harness/`), which has a manifest and no tests."""
+    return (ROOT / "MANIFEST.json").is_file() and not (ROOT / "tests").is_dir()
+
+
+def company_groups(company: Path) -> list[tuple[str, Callable[[], tuple[bool, str]]]]:
+    """Company mode (plan section 4): the company's own data is real, so there is no privacy lint, bug
+    catalog or sources group; the installed harness is checked against its manifest."""
+
+    def ach(*args: str) -> Callable[[], tuple[bool, str]]:
+        def run() -> tuple[bool, str]:
+            proc = subprocess.run([sys.executable, str(ROOT / "bin" / "ach"), *args, "--company", str(company)],
+                                  cwd=company, env=_tmp_env_for(company), capture_output=True, text=True)
+            if proc.returncode != 0:
+                return False, f"ach {' '.join(args)} failed:\n{proc.stdout}{proc.stderr}"
+            return True, "ok"
+        return run
+
+    def manifest() -> tuple[bool, str]:
+        harness_copy = company / "harness"
+        if not (harness_copy / "MANIFEST.json").is_file():
+            return True, "no installed copy in this company folder (the harness runs from a checkout)"
+        try:
+            changes = local_changes(harness_copy)
+        except (InstallError, OSError) as exc:
+            return False, str(exc)
+        return (False, "\n".join(changes)) if changes else (True, "every harness file matches its manifest")
+
+    return [("company table", ach("company", "check")), ("generated files", ach("gen", "--check")),
+            ("role files", ach("roles", "check")), ("harness manifest", manifest)]
+
+
+def _tmp_env_for(company: Path) -> dict[str, str]:
+    """Company mode keeps temporary files in the company's own `state/tmp/`, never in the harness copy."""
+    env = dict(os.environ)
+    tmp = company / "state" / "tmp"
+    tmp.mkdir(parents=True, exist_ok=True)
+    env["TMPDIR"] = str(tmp)
+    env["PYTHONDONTWRITEBYTECODE"] = "1"
+    return env
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="ach-check")
     parser.add_argument("--real", action="store_true", help="run the tagged real-run suite")
     parser.add_argument("--browser", action="store_true", help="run the tagged browser suite")
+    parser.add_argument("--company", type=Path,
+                        help="company mode for this company folder (the default in an installed copy)")
     args = parser.parse_args(argv)
 
-    if args.real:
+    if (args.real or args.browser) and (args.company or installed()):
+        print("ach-check: the real-run and browser suites run from a checkout of the harness repository, "
+              "not in company mode", file=sys.stderr)
+        return 1
+    if args.company or installed():
+        company = (args.company or ROOT.parent).resolve()
+        if not (company / "company.toml").is_file():
+            print(f"ach-check: {company} has no company.toml", file=sys.stderr)
+            return 1
+        groups = company_groups(company)
+    elif args.real:
         groups = [("real-run suite", lambda: _unittest("tests/real", {"ACH_SUITE": "real"}))]
     elif args.browser:
         groups = [("browser suite", lambda: _unittest("tests/browser", {"ACH_SUITE": "browser"}))]

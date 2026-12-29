@@ -30,7 +30,7 @@ Details of the memory and skill loop records:
 | 4 | `tool_failure` | `tool`, `input`, `error` of one failed call. The runner also adds it to `memory/tool-failures.jsonl`. |
 | 5 | `plan` | One per `ach plan daily`: `lines` (what it did) and `priority_changes`. Each priority change is also a `task` record. |
 | 6 | `report` | One per `ach report daily`: `parts` (lines per part), `broken` (parts that failed, and `chat post` when the post failed), `delivered`, and `through` (the file and line of the last record the report read); `output_ref` is the saved report; `ended` is `ok` or `not delivered`. The next report's window starts after the `through` place of the last delivered report. |
-| 7 | `routing` | One routing decision of the model router: `model` (the model it chose) and `saved_usd` (against the default model). Read by part 6 of the daily report. |
+| 7 | `routing` | One routing decision of the model router, copied by the runner from the router's ledger after a run (`who` is `router`): `model` (the model it chose), `baseline` (the model it would have used), `ledger_ts`, and `saved_usd` only when the router writes one. `run_id` is set when the decision fell inside that run's time window. Read by part 6 of the daily report. |
 | 8 | `role_change` | A proposed, accepted or dropped role file change: `id`, `agent`, and for accepted ones `version`. |
 | 9 | `facts` | One per `ach facts extract`: `facts` (count kept) and `dropped`; `output_ref` is the facts file. |
 

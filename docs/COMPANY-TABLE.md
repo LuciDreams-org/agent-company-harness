@@ -149,6 +149,27 @@ None of these needs a field in the company table. The daily report uses `stuck_a
 
 Agents cannot read `state/reports/`, `state/snapshots/` or `state/roles/`.
 
+## 8a. `integrations.toml`
+
+An optional file beside `company.toml`. Every block is off unless it says `enabled = true`; with no file
+or with every block off, a run is the same as without it. `ach company check` checks every block, on or off.
+The generated deny list keeps agents' Read and Edit tools away from the file. The steps to switch a block on are in `docs/GO-LIVE.md`, section 4.
+
+| # | Block | Typical use |
+|---|---|---|
+| 1 | `router` | The model router: `base_url` (set as `ANTHROPIC_BASE_URL` in each run) and `ledger` (its decision log, copied into `routing` records after each run). |
+| 2 | `session_memory` | A session memory server (`mcp`), its tool names (`tools`) and prompt lines such as "search session memory first". |
+| 3 | `context_tools` | Environment entries of context-saving tools. |
+| 4 | `tracing` | Environment entries of a tracing tool. |
+| 5 | `code_tools` | Code servers for the `developer` only (unless `agents` says otherwise). |
+
+Every block may hold `enabled`, `agents`, `env`, `mcp` (http or sse servers only), `tools` (only
+`mcp__<server>__<tool>` names of the block's own servers) and `prompt`. With no `agents` key a block
+applies to every agent except the `checker`; name `checker` to include it. Two blocks that apply to the
+same agent may not set the same environment entry (even to the same value) or server. A block may not set `PATH`, `HOME` or any name that
+starts with `ACH_`, and a server may not have the name of a company table service. Other environment names
+are the owners' choice; the file is theirs.
+
 ## 9. Where runs happen
 
 Claude Code loads every rules file (`CLAUDE.md`, `CLAUDE.local.md`, `.claude/CLAUDE.md`, `.claude/rules/`) in

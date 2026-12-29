@@ -80,7 +80,8 @@ class TestParts(ReportTest):
         # 6. routing records written straight from the fake ledger
         for entry in FAKE_LEDGER:
             records.write(self.company, "routing", who="router", what=f"{entry['model']} for {entry['run']}",
-                          run_id=entry["run"], detail={"model": entry["model"], "saved_usd": entry["saved_usd"]})
+                          run_id=entry["run"], detail={"model": entry["model"], "baseline": "large",
+                                                       "saved_usd": entry["saved_usd"]})
         text = self.report()
         for number, title in enumerate(PARTS, start=1):
             self.assertIn(f"## {number}. {title}", text)
@@ -101,7 +102,9 @@ class TestParts(ReportTest):
         self.assertIn("Prices include tax.", notes)
         self.assertIn("ach skills restore b-1", notes)
         self.assertIn("same-night check fail for update u-1", notes)
-        self.assertIn("2 routing decisions (large: 1, small: 1); saved about 0.12 USD", self.section(text, 6))
+        routing = self.section(text, 6)
+        self.assertIn("2 routing decisions (large: 1, small: 1); 1 went to a model other than the baseline", routing)
+        self.assertIn("saved about 0.12 USD against the default model (2 of 2 decisions priced", routing)
         self.assertIn("contradicts line 4", self.section(text, 7))
         self.assertEqual(self.chat()[-1], text)
         self.assertFalse((self.company / "state" / "model-calls").exists())

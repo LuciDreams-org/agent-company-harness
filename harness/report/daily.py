@@ -206,10 +206,18 @@ def routing(found: list[dict]) -> list[str]:
     routed = _of(found, "routing")
     if not routed:
         return ["no routing records in this window (the router is off, or routed nothing)"]
-    models = Counter(str((r.get("detail") or {}).get("model", "?")) for r in routed)
-    saved = sum(_usd((r.get("detail") or {}).get("saved_usd")) for r in routed)
+    details = [r.get("detail") or {} for r in routed]
+    models = Counter(str(d.get("model", "?")) for d in details)
     by_model = ", ".join(f"{m}: {n}" for m, n in sorted(models.items()))
-    return [f"{len(routed)} routing decisions ({by_model}); saved about {saved:.2f} USD against the default model"]
+    known = [d for d in details if d.get("baseline")]
+    moved = sum(1 for d in known if d["baseline"] != d.get("model"))
+    lines = [f"{len(routed)} routing decisions ({by_model}); {moved} went to a model other than the baseline"
+             + (f" ({len(routed) - len(known)} with no baseline in the ledger)" if len(known) < len(routed) else "")]
+    priced = [d for d in details if "saved_usd" in d]
+    if priced:  # the SDD harness router's ledger holds no dollar amounts; another router may
+        lines.append(f"saved about {sum(_usd(d['saved_usd']) for d in priced):.2f} USD against the default model "
+                     f"({len(priced)} of {len(routed)} decisions priced by the router)")
+    return lines
 
 
 def failed_checks(found: list[dict]) -> list[str]:

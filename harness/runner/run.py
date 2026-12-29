@@ -15,6 +15,7 @@ import subprocess
 import sys
 import time
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from pathlib import Path
 
 from harness import proofs, records
@@ -24,6 +25,8 @@ from harness.board import tasks as board
 from harness.company.table import Company, CompanyError, load
 from harness.generator import build
 from harness.generator.build import PLACEHOLDER
+from harness.integrations import config as integrations
+from harness.integrations import routing
 from harness.memory import failures, notes
 from harness.runner import prompt as prompts
 from harness.runner import review, transcript
@@ -104,9 +107,12 @@ def outputs_hash(run_dir: Path, outputs: list[str]) -> str:
     return digest.hexdigest()
 
 
-def prepare_run_dir(company: Company, agent: str, run_id: str, prompt_text: str) -> Path:
+def prepare_run_dir(company: Company, agent: str, run_id: str, prompt_text: str,
+                    extra: integrations.Applied | None = None) -> Path:
     """A fresh empty folder holding only what this run needs. Fails closed: no run starts without its
-    generated agent file, block rules and service list, or when they are out of date with the table."""
+    generated agent file, block rules and service list, or when they are out of date with the table.
+    `extra` is what the integrations that are on add (servers, tool names, prompt lines)."""
+    extra = extra or integrations.Applied()
     gen = prompts.generated_dir(company.root, agent)
     agent_file = company.root / "generated" / "agents" / f"{agent}.md"
     needed = [agent_file, gen / "settings.json", gen / "mcp.json"]
@@ -128,10 +134,13 @@ def prepare_run_dir(company: Company, agent: str, run_id: str, prompt_text: str)
         return text.replace(failures.HARNESS_PLACEHOLDER, str(failures.HARNESS_ROOT))
 
     for source in [agent_file, *sorted((gen / "helpers").glob("*.md"))]:
-        (claude_dir / "agents" / source.name).write_text(fill(source), encoding="utf-8")
+        text = fill(source)
+        if source == agent_file:
+            text = integrations.add_tools(text, extra.tools)
+        (claude_dir / "agents" / source.name).write_text(text, encoding="utf-8")
     (claude_dir / "settings.json").write_text(fill(gen / "settings.json"), encoding="utf-8")
-    (run_dir / "mcp.json").write_text(fill(gen / "mcp.json"), encoding="utf-8")
-    (run_dir / "prompt.md").write_text(prompt_text, encoding="utf-8")
+    (run_dir / "mcp.json").write_text(integrations.add_servers(fill(gen / "mcp.json"), extra.mcp), encoding="utf-8")
+    (run_dir / "prompt.md").write_text(integrations.add_prompt(prompt_text, extra.prompt), encoding="utf-8")
     return run_dir
 
 
@@ -142,8 +151,10 @@ def _command(company: Company, agent: str, run_dir: Path) -> list[str]:
     return [part.format(**values) for part in company.agent_command]
 
 
-def execute(company: Company, agent: str, run_dir: Path, task_id: str, run_id: str) -> tuple[int, float]:
+def execute(company: Company, agent: str, run_dir: Path, task_id: str, run_id: str,
+            extra_env: dict[str, str] | None = None) -> tuple[int, float]:
     env = dict(os.environ)
+    env.update(extra_env or {})  # from the integrations that are on; the run's own markers below win
     env.update({"ACH_RUN_ID": run_id, "ACH_TASK_ID": task_id, "ACH_AGENT": agent,
                 "ACH_COMPANY": str(company.root)})
     started = time.monotonic()
@@ -303,8 +314,11 @@ def _run(conn, company: Company, task: dict, checker: bool) -> RunOutcome:
     else:
         kinds = tuple(k for k in company.approvals_enabled if not tiers.why_not_requestable(company, k))
         text = prompts.build(company.root, task, agent, closed=board.last_closed(conn, agent), approval_kinds=kinds)
-    run_dir = prepare_run_dir(company, agent, run_id, text)
-    exit_code, duration = execute(company, agent, run_dir, task["id"], run_id)
+    extra = integrations.for_run(company, agent)  # an invalid integrations.toml stops the run before it starts
+    run_dir = prepare_run_dir(company, agent, run_id, text, extra)
+    started = datetime.now(UTC).replace(microsecond=0)
+    exit_code, duration = execute(company, agent, run_dir, task["id"], run_id, extra.env)
+    _copy_routing(company, task["id"], run_id, started)
     facts = transcript.parse(run_dir / "transcript.jsonl")
     records.write(company.root, "run_end", who=agent, what=f"run of {task['id']}", task_id=task["id"],
                   run_id=run_id, input_ref=_rel(company, run_dir / "prompt.md"), output_ref=_rel(company, run_dir),
@@ -337,6 +351,15 @@ def _run(conn, company: Company, task: dict, checker: bool) -> RunOutcome:
     if not checker and exit_code == 0 and state in counted and isinstance(wanted, list) and wanted:
         _file_approvals(conn, company, task, agent, run_dir, wanted)
     return RunOutcome(task["id"], run_id, exit_code, duration, state, reason, result)
+
+
+def _copy_routing(company: Company, task_id: str, run_id: str, started: datetime) -> None:
+    """Router ledger lines to `routing` records (rule 16). A failure is noted and never judges the run."""
+    try:
+        routing.copy(company, run_id=run_id, task_id=task_id, started=started, ended=datetime.now(UTC))
+    except Exception as exc:  # noqa: BLE001 (report upkeep must not decide a run's outcome; a person reads the note)
+        records.write(company.root, "message", who="runner", task_id=task_id, run_id=run_id,
+                      what=f"router ledger not copied: {type(exc).__name__}: {exc}"[:300])
 
 
 def _remember_run(company: Company, agent: str, task_id: str, run_id: str, facts: transcript.TranscriptFacts) -> None:

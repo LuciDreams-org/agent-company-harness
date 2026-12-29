@@ -86,11 +86,18 @@ def cmd_deny(args: argparse.Namespace) -> int:
 
 def cmd_gate(args: argparse.Namespace) -> int:
     try:
-        task_id = gate.check_push(company_of(args), Path(args.repo))
+        if args.hook:
+            ids = gate.check_hook(company_of(args), Path(args.repo), sys.stdin.read())
+        else:
+            ids = [gate.check_push(company_of(args), Path(args.repo))]
     except gate.GateError as exc:
         print(f"push refused: {exc}", file=sys.stderr)
         return 1
-    print(f"push allowed: the checker passed this tree (task {task_id})")
+    if not ids:
+        print("push allowed: nothing to push")
+        return 0
+    print(f"push allowed: the checker passed {'these trees' if len(ids) > 1 else 'this tree'} "
+          f"(task {', '.join(ids)})")
     return 0
 
 
@@ -114,5 +121,7 @@ def register(subparsers: argparse._SubParsersAction) -> None:
     sub = gate_parser.add_subparsers(dest="gate_command", required=True)
     push = sub.add_parser("push", help="refuse a push unless the checker passed this exact tree")
     push.add_argument("--repo", required=True)
+    push.add_argument("--hook", action="store_true",
+                      help="git pre-push hook: judge the commits named on standard input, not HEAD")
     add_company_arg(push)
     push.set_defaults(func=cmd_gate)

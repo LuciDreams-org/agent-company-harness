@@ -8,6 +8,7 @@ can be requested; a command inside an agent run is refused.
 import json
 import os
 import subprocess
+import sys
 import unittest
 from unittest import mock
 
@@ -15,7 +16,7 @@ from harness.approvals import requests
 from harness.board import db
 from harness.company.table import load
 from harness.records import read
-from tests.support import CompanyTest
+from tests.support import ROOT, CompanyTest
 
 EMAIL = "To: rider@example.com\nSubject: Your wheel is ready\n\nHello,\nyour wheel is trued and ready.\n"
 
@@ -373,6 +374,41 @@ class TestPushGate(ApprovalTest):
         (repo / "page.html").write_text("<p>changed after review</p>\n")
         subprocess.run([*git, "commit", "-q", "-am", "two"], check=True)
         self.assertEqual(self.ach("gate", "push", "--repo", str(repo), check=False).returncode, 1)
+
+    def test_the_pre_push_hook_judges_the_pushed_commits(self):
+        repo, git = self.repo()
+        remote = self.company.parent / "remote.git"
+        subprocess.run(["git", "init", "-q", "--bare", str(remote)], check=True)
+        hook = repo / ".git" / "hooks" / "pre-push"  # the go-live step, as docs/GO-LIVE.md writes it
+        hook.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{ROOT / "bin" / "ach"}" gate push --hook '
+                        f'--repo "$(git rev-parse --show-toplevel)" --company "{self.company}"\n')
+        hook.chmod(0o755)
+        push = [*git, "push", "-q", str(remote), "HEAD:refs/heads/main"]
+        self.assertNotEqual(subprocess.run(push, capture_output=True).returncode, 0)  # nothing reviewed yet
+        self.review(repo, "pass")
+        self.assertEqual(subprocess.run(push, capture_output=True).returncode, 0)
+        reviewed = subprocess.run([*git, "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+        (repo / "page.html").write_text("<p>not reviewed</p>\n")
+        subprocess.run([*git, "commit", "-q", "-am", "two"], check=True)
+        late = subprocess.run([*git, "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+        proc = subprocess.run(push, capture_output=True, text=True)
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("push refused", proc.stderr)
+        subprocess.run([*git, "checkout", "-q", reviewed], check=True)  # HEAD is the reviewed commit, the push is not
+        zero = "0" * 40
+
+        def hook_says(text):
+            return subprocess.run([sys.executable, str(ROOT / "bin" / "ach"), "gate", "push", "--hook", "--repo",
+                                   str(repo), "--company", str(self.company)], input=text, capture_output=True,
+                                  text=True)
+
+        self.assertEqual(hook_says(f"refs/heads/x {late} refs/heads/main {reviewed}\n").returncode, 1)
+        self.assertEqual(hook_says(f"refs/heads/x {reviewed} refs/heads/main {zero}\n").returncode, 0)
+        self.assertIn("deletion", hook_says(f"(delete) {zero} refs/heads/main {reviewed}\n").stderr)
+        self.assertIn("not `ref sha ref sha`", hook_says("garbage\n").stderr)
+        self.assertIn("nothing to push", hook_says("").stdout)  # git runs the hook on an up-to-date push too
+        both = f"refs/heads/a {reviewed} refs/heads/a {zero}\nrefs/heads/b {late} refs/heads/b {zero}\n"
+        self.assertEqual(hook_says(both).returncode, 1)  # one unreviewed ref refuses the whole push
 
     def test_a_pass_for_another_repo_or_from_another_writer_does_not_count(self):
         from harness import records

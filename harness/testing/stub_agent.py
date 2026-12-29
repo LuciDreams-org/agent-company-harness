@@ -16,6 +16,9 @@ A step may hold:
     links     {relative path: target} symbolic links made in the run folder
     sleep     seconds to wait before writing the result (for the run time limit)
     board_state  a state the task is moved to during the run, as if by a person
+    env       true: write the run's environment to env-seen.json in the run folder
+    append    {path relative to the company folder: text} appended during the run (a router ledger);
+              `{now}` in the text becomes the current UTC time
 
 The step counter per key lives in <company>/state/stub-steps.json. The last step repeats.
 """
@@ -75,6 +78,12 @@ def main() -> int:
         path.write_text(text, encoding="utf-8")
     for name, target in step.get("links", {}).items():
         (run_dir / name).symlink_to(target)
+    if step.get("env"):
+        (run_dir / "env-seen.json").write_text(json.dumps(dict(os.environ), sort_keys=True), encoding="utf-8")
+    for rel, text in step.get("append", {}).items():  # as if another program (a router) wrote during the run
+        now = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+        with (company / rel).open("a", encoding="utf-8") as handle:
+            handle.write(text.replace("{now}", now))
     if step.get("sleep"):
         time.sleep(float(step["sleep"]))
     if step.get("board_state"):  # a person moves the task while the run is going

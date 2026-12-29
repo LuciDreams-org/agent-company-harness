@@ -152,8 +152,8 @@ def settings_file(company: Company, homes: Homes, agent: Agent) -> str:
     # Model call folders hold prompts with every agent's notes; the skill loop and report files the same.
     state = ["state/board.sqlite*", "state/records/**", "state/work/**", "state/outbox/**", "state/skill-backups/**",
              "state/drafts/**", "state/model-calls/**", "state/skill-loop/**", "state/reports/**",
-             "state/fake-model/**", "state/roles/**", "state/snapshots/**"]
-    blocked = [f"{skills_rel}/_drafts/**", "memory/conduct/**", *state]
+             "state/fake-model/**", "state/roles/**", "state/snapshots/**", "state/integrations/**"]
+    blocked = [f"{skills_rel}/_drafts/**", "memory/conduct/**", "integrations.toml", *state]
     for skill in homes.skills:
         if skill.path in allowed:
             continue
