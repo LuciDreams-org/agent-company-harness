@@ -20,3 +20,25 @@ names a test that does not exist. The last column has the form `tests/<file>.py:
 | 13 | A probe line that reads no table (`SELECT 1`) passed the migration lint | Wave 1 review | tests/test_selfcheck.py::TestOtherLints.test_probe_must_read_a_table |
 | 14 | A name like `../../x` in the company table made paths leave the company folder | Wave 1 review | tests/test_company.py::TestCompanyTable.test_agent_name_that_leaves_the_folder_is_refused |
 | 15 | The SQL lint flagged `UPDATE` and `LIMIT` on different statements as one | Wave 1 build | tests/test_selfcheck.py::TestOtherLints.test_repository_is_clean |
+| 16 | An installed `bin/ach` looked for the company two folders too high | Wave 2 build | tests/test_install.py::TestInstall.test_install_into_a_new_folder_and_use_it |
+| 17 | A block rule on all of `state/` also blocked the run's own folder | Wave 2 role review | tests/test_generator.py::TestBlockRules.test_run_folders_are_never_blocked |
+| 18 | A run started with no block rules when its generated files were missing or out of date | Wave 2 review | tests/test_generator.py::TestRunFolderUsesGeneratedFiles.test_run_refused_when_generated_files_are_missing_or_stale |
+| 19 | Agents could edit the scheduler file, company scripts and the harness code | Wave 2 review | tests/test_generator.py::TestBlockRules.test_scheduler_scripts_and_harness_cannot_be_edited |
+| 20 | The Agent tool or a send tool could reach an agent through a service or a helper | Wave 2 review | tests/test_generator.py::TestHeaderAndTools.test_agent_tool_through_a_service_is_refused |
+| 21 | A skill folder on disk with no index row was readable by every agent | Wave 2 review | tests/test_roles.py::TestHomesJoin.test_skill_on_disk_without_an_index_row_is_refused |
+| 22 | A skill path with `..` made its block rule miss | Wave 2 review | tests/test_roles.py::TestHomesJoin.test_path_with_dot_parts_is_refused |
+| 23 | One skill folder under two index ids had two homes | Wave 2 review | tests/test_roles.py::TestHomesJoin.test_one_folder_under_two_ids_is_refused |
+| 24 | Empty review log fields passed, because the match crossed line ends | Wave 2 review | tests/test_roles.py::TestRoleFormat.test_empty_round_fields_are_refused |
+| 25 | Part headings inside a code block passed the role format check | Wave 2 review | tests/test_roles.py::TestRoleFormat.test_headings_in_a_code_block_do_not_count |
+| 26 | A changed line ending or a link in `generated/` passed the drift check | Wave 2 review | tests/test_generator.py::TestDrift.test_line_endings_and_links_count_as_drift |
+| 27 | A line break in a description added a field to the agent file header | Wave 2 review | tests/test_generator.py::TestHeaderAndTools.test_line_break_in_a_description_is_refused |
+| 28 | A job after a failing job with a similar name was skipped by the jobs check, and an unbalanced quote crashed it | Wave 2 review | tests/test_roles.py::TestHomesJoin.test_job_list_problems_are_all_reported |
+| 29 | A refused install left a half-copied `harness/` behind | Wave 2 review | tests/test_install.py::TestInstall.test_link_inside_the_folder_is_refused |
+| 30 | Other leads' fact files were readable | Wave 2 review | tests/test_generator.py::TestBlockRules.test_other_leads_facts_blocked |
+| 31 | A fact with no note file passed the homes check | Wave 2 review | tests/test_roles.py::TestHomesJoin.test_fact_without_a_note_is_refused |
+| 32 | A tool list entry like `Read, Agent` or `Agent(x)` slipped the Agent tool past the check | Wave 2 review, pass 2 | tests/test_generator.py::TestBlockRules.test_tool_list_tricks_are_refused |
+| 33 | A skill description with a line break or `\|` added text to the agent file outside the skill table | Wave 2 review, pass 2 | tests/test_roles.py::TestHomesJoin.test_desc_that_breaks_the_skill_table_is_refused |
+| 34 | A fact note path with `.` parts made its block rule miss | Wave 2 review, pass 2 | tests/test_roles.py::TestHomesJoin.test_unplain_note_path_is_refused |
+| 35 | A link in the skills folder reached a skill with no block rule | Wave 2 review, pass 2 | tests/test_roles.py::TestHomesJoin.test_link_in_the_skills_folder_is_refused |
+| 36 | A helper named like an agent overwrote that agent's file in the run folder | Wave 2 review, pass 2 | tests/test_generator.py::TestBlockRules.test_helper_named_like_an_agent_is_refused |
+| 37 | Three copies of `## Round 1` counted as three review rounds | Wave 2 review, pass 2 | tests/test_roles.py::TestRoleFormat.test_round_numbers_must_run_in_order |

@@ -1,0 +1,3 @@
+[
+  {"id": "no-sending", "home": "shared", "kind": "rule", "hard": true, "one_line": "Never send, post or publish anything yourself. Write a draft and an approval request.", "confidence": 1.0}
+]

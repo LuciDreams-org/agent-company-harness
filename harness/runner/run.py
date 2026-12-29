@@ -10,7 +10,6 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-import shutil
 import signal
 import subprocess
 import sys
@@ -21,7 +20,9 @@ from pathlib import Path
 from harness import proofs, records
 from harness.board import db
 from harness.board import tasks as board
-from harness.company.table import Company, load
+from harness.company.table import Company, CompanyError, load
+from harness.generator import build
+from harness.generator.build import PLACEHOLDER
 from harness.runner import prompt as prompts
 from harness.runner import review, transcript
 
@@ -99,26 +100,29 @@ def outputs_hash(run_dir: Path, outputs: list[str]) -> str:
 
 
 def prepare_run_dir(company: Company, agent: str, run_id: str, prompt_text: str) -> Path:
-    """A fresh empty folder holding only what this run needs."""
+    """A fresh empty folder holding only what this run needs. Fails closed: no run starts without its
+    generated agent file, block rules and service list, or when they are out of date with the table."""
+    gen = prompts.generated_dir(company.root, agent)
+    agent_file = company.root / "generated" / "agents" / f"{agent}.md"
+    needed = [agent_file, gen / "settings.json", gen / "mcp.json"]
+    missing = [p.relative_to(company.root).as_posix() for p in needed if not p.is_file()]
+    if missing:
+        raise CompanyError(f"generated files missing for {agent}: {', '.join(missing)}; run `ach gen`")
+    drift = build.drift(company)
+    if drift:
+        raise CompanyError(f"generated files are out of date ({drift[0]}); run `ach gen`")
     run_dir = company.runs_dir / run_id
     run_dir.mkdir(parents=True, exist_ok=False)
-    gen = prompts.generated_dir(company.root, agent)
     claude_dir = run_dir / ".claude"
     (claude_dir / "agents").mkdir(parents=True)
-    agent_file = company.root / "generated" / "agents" / f"{agent}.md"
-    if agent_file.is_file():
-        shutil.copyfile(agent_file, claude_dir / "agents" / f"{agent}.md")
-    helpers = gen / "helpers"
-    if helpers.is_dir():
-        for helper in sorted(helpers.glob("*.md")):
-            shutil.copyfile(helper, claude_dir / "agents" / helper.name)
-    company_path = str(company.root)
-    settings = gen / "settings.json"
-    text = settings.read_text(encoding="utf-8") if settings.is_file() else "{}\n"
-    (claude_dir / "settings.json").write_text(text.replace("${COMPANY}", company_path), encoding="utf-8")
-    mcp = gen / "mcp.json"
-    text = mcp.read_text(encoding="utf-8") if mcp.is_file() else '{"mcpServers": {}}\n'
-    (run_dir / "mcp.json").write_text(text.replace("${COMPANY}", company_path), encoding="utf-8")
+
+    def fill(source: Path) -> str:
+        return source.read_text(encoding="utf-8").replace(PLACEHOLDER, str(company.root))
+
+    for source in [agent_file, *sorted((gen / "helpers").glob("*.md"))]:
+        (claude_dir / "agents" / source.name).write_text(fill(source), encoding="utf-8")
+    (claude_dir / "settings.json").write_text(fill(gen / "settings.json"), encoding="utf-8")
+    (run_dir / "mcp.json").write_text(fill(gen / "mcp.json"), encoding="utf-8")
     (run_dir / "prompt.md").write_text(prompt_text, encoding="utf-8")
     return run_dir
 
@@ -188,7 +192,10 @@ def _check_name(company: Company, task: dict) -> str:
     if task["check_name"]:
         return task["check_name"]
     agent = company.agents.get(task["agent"])
-    return agent.default_check if agent else ""
+    if agent is None:
+        return ""
+    kind = agent.kind(task["kind"]) if task["kind"] else None
+    return (kind.check if kind and kind.check else "") or agent.default_check
 
 
 def finish_maker(conn, company: Company, task: dict, run_id: str, run_dir: Path, exit_code: int) -> tuple[str, str]:

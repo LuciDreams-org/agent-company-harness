@@ -60,7 +60,9 @@ def _example_company() -> tuple[bool, str]:
     example = ROOT / "examples" / "harbor-bikes"
     if not (example / "company.toml").is_file():
         return False, "examples/harbor-bikes/company.toml missing"
-    commands = [["company", "check"], ["gen", "--check"], ["roles", "check"]]
+    # The example sits inside this repository, so a rules file above it may exist on a builder's machine:
+    # the runs folder check is skipped here and covered by tests/test_company.py instead.
+    commands = [["company", "check", "--skip-runs-dir"], ["gen", "--check"], ["roles", "check"]]
     out = []
     for args in commands:
         proc = subprocess.run(
@@ -70,9 +72,6 @@ def _example_company() -> tuple[bool, str]:
             capture_output=True,
             text=True,
         )
-        if proc.returncode == 2 and "unknown command" in proc.stderr:
-            out.append(f"{' '.join(args)}: not built yet")
-            continue
         if proc.returncode != 0:
             return False, f"ach {' '.join(args)} failed:\n{proc.stdout}{proc.stderr}"
         out.append(f"{' '.join(args)}: ok")

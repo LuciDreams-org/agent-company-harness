@@ -1,0 +1,14 @@
+{
+  "mcpServers": {
+    "email": {
+      "args": [],
+      "command": "email-mcp"
+    },
+    "orders": {
+      "args": [
+        "--read-only"
+      ],
+      "command": "orders-mcp"
+    }
+  }
+}

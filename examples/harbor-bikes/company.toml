@@ -49,6 +49,11 @@ write_tools = ["mcp__email__add_label"]
 send_tools = ["mcp__email__send_message"]
 
 [[service]]
+name = "orders"
+mcp = { command = "orders-mcp", args = ["--read-only"] }
+read_tools = ["mcp__orders__lookup_order"]
+
+[[service]]
 name = "browser"
 mcp = { type = "http", url = "http://127.0.0.1:9300/mcp" }
 read_tools = ["mcp__browser__open_page", "mcp__browser__screenshot"]
@@ -74,9 +79,10 @@ checks = ["file-nonempty", "command:checks/content-gate.sh"]
 default_check = "file-nonempty"
 needs_review = false
 kinds = [
-  { name = "product-guide", publishes = true },
-  { name = "newsletter", publishes = true },
+  { name = "product-guide", publishes = true, check = "command:checks/content-gate.sh" },
+  { name = "newsletter", publishes = true, check = "command:checks/content-gate.sh" },
   { name = "research", publishes = false },
+  { name = "job-failure", publishes = false },
 ]
 
 [[agent]]
@@ -97,11 +103,15 @@ lead = "shopper-care"
 description = "Reads shopper email, drafts replies and tags issues."
 model = "sonnet"
 tools = []
-services = [{ name = "email", mode = "read-only" }]
-checks = ["file-nonempty"]
+services = [{ name = "email", mode = "read-only" }, { name = "orders", mode = "read-only" }]
+checks = ["file-nonempty", "json-valid"]
 default_check = "file-nonempty"
 needs_review = true
-kinds = [{ name = "reply-draft", publishes = true }, { name = "triage", publishes = false }]
+kinds = [
+  { name = "reply-draft", publishes = true },
+  { name = "triage", publishes = false, check = "json-valid" },
+  { name = "job-failure", publishes = false },
+]
 
 [[agent]]
 name = "finance"
@@ -135,7 +145,7 @@ services = [{ name = "browser", mode = "read-only" }]
 checks = ["dev-task", "file-nonempty"]
 default_check = "dev-task"
 needs_review = true
-kinds = [{ name = "site-change", publishes = true }, { name = "script", publishes = true }]
+kinds = [{ name = "site-change", publishes = true }, { name = "script", publishes = true, check = "file-nonempty" }]
 helpers = [
   { name = "code-explorer", description = "Reads code and answers where things are. Never edits.", tools = ["Read", "Glob", "Grep"], model = "haiku" },
   { name = "tester", description = "Runs the test command and reports failures.", tools = ["Bash", "Read"], model = "haiku" },
@@ -145,7 +155,7 @@ helpers = [
 ]
 
 [approvals]
-enabled = ["email"]
+enabled = ["email", "post"]
 
 [adapters]
 chat = "harness.testing.fakes:FakeChat"
@@ -153,6 +163,7 @@ sender = "harness.testing.fakes:OutboxSender"
 poster = "harness.testing.fakes:FakePoster"
 model = "harness.testing.fakes:FakeModel"
 email = "harness.approvals.kinds.email:perform"
+post = "harness.approvals.kinds.post:perform"
 
 [runner]
 agent_command = ["claude", "-p", "--agent", "{agent}", "--mcp-config", "{mcp_config}", "--strict-mcp-config", "--output-format", "stream-json", "--verbose", "--permission-mode", "bypassPermissions"]

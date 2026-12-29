@@ -1,0 +1,25 @@
+# A blank company table. Fill it in, then run `harness/bin/ach company check` and `harness/bin/ach gen`.
+# Format: docs/COMPANY-TABLE.md in the harness repository. Example: examples/harbor-bikes/.
+
+[company]
+name = "New Company"
+skills_dir = "skills"
+scheduler_file = "jobs.toml"
+crash_log = "state/crash.jsonl"
+# Put runs outside any folder that has a Claude Code rules file (CLAUDE.md) above it.
+runs_dir = "state/runs"
+owners = [{ name = "owner", chat_users = ["owner"] }]
+
+[[agent]]
+name = "checker"
+lead = "owner-session"
+description = "Reviews anything that will be published or sent, against the goal and the rules."
+model = "sonnet"
+tools = []
+checks = ["json-valid"]
+default_check = "json-valid"
+needs_review = false
+kinds = [{ name = "review", publishes = false }]
+
+[runner]
+run_timeout_s = 3600

@@ -1,0 +1,14 @@
+[
+  {"skill": "review-checklist", "place": "company", "path": "skills/review-checklist/SKILL.md", "desc": "Use for every review of work that will be published or sent.", "plan_owner": "checker"},
+  {"skill": "copy-editing", "place": "company", "path": "skills/copy-editing/SKILL.md", "desc": "Use when the work is text a shopper will read.", "plan_owner": "checker"},
+  {"skill": "weekly-newsletter", "place": "company", "path": "skills/weekly-newsletter/SKILL.md", "desc": "Use for the weekly newsletter text.", "plan_owner": "content-writer"},
+  {"skill": "product-guide", "place": "company", "path": "skills/product-guide/SKILL.md", "desc": "Use for any product guide for the online store.", "plan_owner": "content-writer"},
+  {"skill": "post-writer", "place": "company", "path": "skills/post-writer/SKILL.md", "desc": "Use for a shop post or a reply to a comment.", "plan_owner": "social"},
+  {"skill": "reply-drafter", "place": "company", "path": "skills/reply-drafter/SKILL.md", "desc": "Use for a reply to a shopper email.", "plan_owner": "support-inbox"},
+  {"skill": "monthly-report", "place": "company", "path": "skills/monthly-report/SKILL.md", "desc": "Use for the monthly cash and margin report.", "plan_owner": "finance"},
+  {"skill": "job-builder", "place": "company", "path": "skills/job-builder/SKILL.md", "desc": "Use when a scheduled job failed.", "plan_owner": "ops"},
+  {"skill": "site-check", "place": "company", "path": "skills/site-check/SKILL.md", "desc": "Use after any change to a store page.", "plan_owner": "developer"},
+  {"skill": "code-review", "place": "company", "path": "skills/code-review/SKILL.md", "desc": "Use before handing a code change to the checker.", "plan_owner": "developer"},
+  {"skill": "plain-words", "place": "company", "path": "skills/plain-words/SKILL.md", "desc": "Use for any text a person will read.", "plan_owner": "owner-session"},
+  {"skill": "brand-voice", "place": "company", "path": "skills/brand-voice/SKILL.md", "desc": "Use for marketing text.", "plan_owner": "content-writer"}
+]

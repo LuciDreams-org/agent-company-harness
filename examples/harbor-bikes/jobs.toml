@@ -1,0 +1,184 @@
+# Harbor Bikes scheduler file. One [[job]] per job. Every job has an owner: an agent or project:<folder>.
+# Business jobs keep running as scripts; their owner gets a task only when one fails.
+# Harness jobs run `ach` commands. All times are UTC.
+
+[[job]]
+name = "runner-tick"
+owner = "ops"
+desc = "Take waiting tasks and start their runs."
+cron = "* * * * *"
+cmd = "harness/bin/ach runner tick"
+managed = true
+criticality = "high"
+timeout = 60
+catchup = false
+autofix = "off"
+
+[[job]]
+name = "job-failures"
+owner = "ops"
+desc = "Turn failed scheduled jobs into tasks for their owners."
+cron = "*/10 * * * *"
+cmd = "harness/bin/ach jobs failures"
+managed = true
+criticality = "high"
+timeout = 60
+catchup = false
+autofix = "off"
+
+[[job]]
+name = "daily-plan"
+owner = "ops"
+desc = "Add tasks for failed jobs and set priorities from due dates."
+cron = "0 5 * * *"
+cmd = "harness/bin/ach plan daily"
+managed = true
+criticality = "medium"
+timeout = 120
+catchup = true
+autofix = "off"
+
+[[job]]
+name = "daily-report"
+owner = "ops"
+desc = "Send the owners the daily report with the needs-you list."
+cron = "30 6 * * *"
+cmd = "harness/bin/ach report daily"
+managed = true
+criticality = "high"
+timeout = 120
+catchup = true
+autofix = "off"
+
+[[job]]
+name = "skills-nightly"
+owner = "ops"
+desc = "Add short lessons to skills, then check each addition."
+cron = "0 2 * * *"
+cmd = "harness/bin/ach skills nightly"
+managed = true
+criticality = "low"
+timeout = 900
+catchup = false
+autofix = "off"
+
+[[job]]
+name = "notes-promote"
+owner = "ops"
+desc = "Weekly: move notes that repeat up to the short, shared or skill notes."
+cron = "0 3 * * 1"
+cmd = "harness/bin/ach notes promote"
+managed = true
+criticality = "low"
+timeout = 600
+catchup = false
+autofix = "off"
+
+[[job]]
+name = "skills-curate"
+owner = "ops"
+desc = "Weekly: score every skill and mark unused or duplicate ones."
+cron = "30 3 * * 1"
+cmd = "harness/bin/ach skills curate"
+managed = true
+criticality = "low"
+timeout = 600
+catchup = false
+autofix = "off"
+
+[[job]]
+name = "role-proposals"
+owner = "ops"
+desc = "Weekly: count rejects per agent and draft role file changes for the owners."
+cron = "0 4 * * 1"
+cmd = "harness/bin/ach roles proposals"
+managed = true
+criticality = "low"
+timeout = 600
+catchup = false
+autofix = "off"
+
+[[job]]
+name = "newsletter-prepare"
+owner = "content-writer"
+desc = "Collect the week's shop news into shop-news/ for the newsletter."
+cron = "0 7 * * 4"
+cmd = "scripts/newsletter-prepare.sh"
+managed = true
+criticality = "medium"
+timeout = 300
+catchup = true
+autofix = "off"
+
+[[job]]
+name = "inbox-sweep"
+owner = "support-inbox"
+desc = "Tag new shopper email and queue the ones that need a reply."
+cron = "*/30 7-20 * * *"
+cmd = "scripts/inbox-sweep.sh"
+managed = true
+criticality = "medium"
+timeout = 300
+catchup = false
+autofix = "diagnose-only"
+
+[[job]]
+name = "margin-report"
+owner = "finance"
+desc = "Write the weekly margin figures per shop."
+cron = "0 6 * * 1"
+cmd = "scripts/margin-report.sh"
+managed = true
+criticality = "medium"
+timeout = 300
+catchup = true
+autofix = "off"
+
+[[job]]
+name = "stock-sync"
+owner = "ops"
+desc = "Copy stock levels from the shops into the online store."
+cron = "0 1 * * *"
+cmd = "scripts/stock-sync.sh"
+managed = true
+criticality = "high"
+timeout = 600
+catchup = true
+autofix = "on"
+
+[[job]]
+name = "backup-push"
+owner = "ops"
+desc = "Push the nightly backup to the off-site store."
+cron = "30 1 * * *"
+cmd = "scripts/backup-push.sh"
+managed = true
+criticality = "high"
+timeout = 900
+catchup = true
+autofix = "off"
+
+[[job]]
+name = "error-review"
+owner = "ops"
+desc = "Read the day's error log and list anything new."
+cron = "0 5 * * *"
+cmd = "scripts/error-review.sh"
+managed = true
+criticality = "low"
+timeout = 300
+catchup = false
+autofix = "off"
+monitor_only = true
+
+[[job]]
+name = "app-keepalive"
+owner = "project:shop-app"
+desc = "Ping the shop app so its free hosting does not sleep."
+cron = "*/15 * * * *"
+cmd = "scripts/app-keepalive.sh"
+managed = false
+criticality = "low"
+timeout = 30
+catchup = false
+autofix = "off"

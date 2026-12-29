@@ -1,0 +1,14 @@
+[
+  {"id": "review-checklist", "home": "checker", "kind": "reference", "hard": false, "one_line": "The checker's review list.", "confidence": 0.9},
+  {"id": "copy-editing", "home": "checker", "kind": "reference", "hard": false, "one_line": "Copy editing for shopper text.", "confidence": 0.8},
+  {"id": "weekly-newsletter", "home": "content-writer", "kind": "reference", "hard": false, "one_line": "Weekly newsletter text.", "confidence": 0.9},
+  {"id": "product-guide", "home": "content-writer", "kind": "reference", "hard": false, "one_line": "Product guides.", "confidence": 0.9},
+  {"id": "post-writer", "home": "social", "kind": "reference", "hard": false, "one_line": "Shop posts and replies.", "confidence": 0.9},
+  {"id": "reply-drafter", "home": "support-inbox", "kind": "reference", "hard": false, "one_line": "Shopper email replies.", "confidence": 0.9},
+  {"id": "monthly-report", "home": "finance", "kind": "reference", "hard": false, "one_line": "Monthly cash and margin report.", "confidence": 0.9},
+  {"id": "job-builder", "home": "ops", "kind": "reference", "hard": false, "one_line": "Fixing failed jobs.", "confidence": 0.8},
+  {"id": "site-check", "home": "developer", "kind": "reference", "hard": false, "one_line": "Desktop and phone screenshots of a changed page.", "confidence": 0.9},
+  {"id": "code-review", "home": "developer", "kind": "reference", "hard": false, "one_line": "Reviewing a code diff.", "confidence": 0.8},
+  {"id": "plain-words", "home": "shared", "kind": "reference", "hard": false, "one_line": "How the company writes.", "confidence": 0.9},
+  {"id": "brand-voice", "home": "lead:marketing", "kind": "reference", "hard": false, "one_line": "The marketing voice.", "confidence": 0.8}
+]

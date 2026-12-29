@@ -4,7 +4,7 @@
 [ "$#" -eq 0 ] && exit 3
 for file in "$@"; do
   [ -s "$file" ] || exit 1
-  if grep -qiE 'TODO|lorem ipsum|\[insert' "$file"; then
+  if grep -qE '\bTODO\b|[Ll]orem ipsum|\[[Ii]nsert' "$file"; then
     echo "placeholder text in $file"
     exit 1
   fi

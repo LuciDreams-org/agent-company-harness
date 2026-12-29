@@ -51,4 +51,16 @@ def sources_check(root: Path) -> list[Finding]:
     for part in sorted(p for p in (root / "harness").iterdir() if p.is_dir() and not p.name.startswith("__")):
         if f"harness/{part.name}" not in text:
             findings.append(Finding("docs/SOURCES.md", 0, f"part not listed: harness/{part.name}"))
+    vendor = root / "vendor" / "sdd-harness"
+    for path in sorted(vendor.rglob("*")) if vendor.is_dir() else []:
+        if not path.is_file():
+            continue
+        rel = path.relative_to(root).as_posix()
+        if f"`{rel}`" not in text:
+            findings.append(Finding("docs/SOURCES.md", 0, f"vendored file not listed: {rel}"))
+        first = path.read_text(encoding="utf-8", errors="replace").splitlines()[:1]
+        if not first or "sdd-harness" not in first[0]:
+            findings.append(Finding(rel, 1, "first line must be a comment naming the SDD harness file it came from"))
+    if vendor.is_dir() and not (root / "NOTICE").is_file():
+        findings.append(Finding("NOTICE", 0, "missing: vendored code needs the NOTICE file"))
     return findings

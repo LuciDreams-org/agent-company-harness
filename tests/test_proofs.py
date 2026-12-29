@@ -82,8 +82,10 @@ class TestNotClosedWithoutProof(CompanyTest):
     def test_agent_without_a_check_cannot_close(self):
         toml = self.company / "company.toml"
         text = toml.read_text()
-        text = text.replace('checks = ["file-nonempty", "json-valid"]\ndefault_check = "file-nonempty"',
-                            "checks = []\ndefault_check = \"\"")
+        finance = 'Reads and reports only; makes no payments."\nmodel = "sonnet"\ntools = []\n'
+        old = finance + 'checks = ["file-nonempty", "json-valid"]\ndefault_check = "file-nonempty"'
+        self.assertIn(old, text)
+        text = text.replace(old, finance + 'checks = []\ndefault_check = ""')
         toml.write_text(text)
         self.plan({"monthly numbers": [done_step()]})
         task_id = self.ach("task", "add", "--agent", "finance", "--title", "monthly numbers",

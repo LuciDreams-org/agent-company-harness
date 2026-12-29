@@ -1,0 +1,6 @@
+agent-company-harness
+Copyright (c) the agent-company-harness contributors. Licensed under the MIT license (see LICENSE).
+
+Parts of this project are adapted from the SDD harness (https://github.com/Specbound/sdd-harness), used
+with the permission of its maintainer. Those parts live under vendor/sdd-harness/ and are listed, file by
+file, in docs/SOURCES.md.

@@ -250,6 +250,8 @@ def overlap_lint(root: Path, reference: Path | None = None) -> list[Finding]:
                 windows.add(tuple(lines[i:i + OVERLAP_LINES]))
     findings = []
     for path in repo_files(root):
+        if path.relative_to(root).parts[:1] == ("vendor",):
+            continue  # adapted with permission, listed in docs/SOURCES.md (owner decision, round 2)
         lines = _normal_lines(path)
         for i in range(len(lines) - OVERLAP_LINES + 1):
             if tuple(lines[i:i + OVERLAP_LINES]) in windows:

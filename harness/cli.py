@@ -12,7 +12,8 @@ import sys
 from pathlib import Path
 
 # Part modules that provide commands. A module is added here when its part is built.
-COMMAND_MODULES: list[str] = ["harness.board.cli", "harness.runner.cli"]
+COMMAND_MODULES: list[str] = ["harness.board.cli", "harness.runner.cli", "harness.company.cli",
+                               "harness.generator.cli", "harness.roles.cli"]
 
 
 class UsageError(ValueError):
@@ -23,7 +24,7 @@ def default_company() -> Path:
     """--company, else ACH_COMPANY_DIR, else the folder that holds an installed `harness/`."""
     if os.environ.get("ACH_COMPANY_DIR"):
         return Path(os.environ["ACH_COMPANY_DIR"])
-    installed = Path(__file__).resolve().parents[2]
+    installed = Path(__file__).resolve().parents[1]  # <folder>/harness when installed by bin/ach-install
     if (installed.parent / "company.toml").is_file() and installed.name == "harness":
         return installed.parent
     raise UsageError("no company folder: pass --company or set ACH_COMPANY_DIR")

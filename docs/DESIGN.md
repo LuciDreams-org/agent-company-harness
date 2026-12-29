@@ -41,7 +41,7 @@ An open-source harness that lets a small company run routine work with a team of
 | 5 | Daily plan and daily report scripts | The scheduler file and the chat tool adapter |
 | 6 | Fakes, fixtures, the check suite, the replay checker | The company table (see section 4) |
 
-**Relation to the SDD harness.** This design follows the patterns of the SDD harness (https://github.com/Specbound/sdd-harness) where it has one: the agent file format, coordination by a coordinator that starts each agent, memory tiers, the skill loop, the model router, context-saving tools and tracing. No code is copied from it. It has no open-source license, so this harness re-implements the patterns. Its tools are optional integrations a company can switch on (section 10).
+**Relation to the SDD harness.** This design follows the patterns of the SDD harness (https://github.com/Specbound/sdd-harness) where it has one: the agent file format, coordination by a coordinator that starts each agent, memory tiers, the skill loop, the model router, context-saving tools and tracing. With its maintainer's permission, it also adapts some of its code; each adapted file lives under `vendor/sdd-harness/` and is listed in `docs/SOURCES.md` and `NOTICE`. Its tools are optional integrations a company can switch on (section 10).
 
 ## 2. The parts
 

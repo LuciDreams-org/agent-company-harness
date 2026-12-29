@@ -1,8 +1,10 @@
 # Sources
 
 This harness follows patterns of the SDD harness (https://github.com/Specbound/sdd-harness) where it has
-one. No code, file, function or long prompt passage is copied from it: it has no open-source license. Each
-row says what the pattern is, where it was seen, and how this version differs. Parts with no outside
+one. With its maintainer's permission, some of its files are also copied or adapted. Those files live only
+under `vendor/sdd-harness/`, start with a comment line naming their source, and are listed in the second
+table below (see also `NOTICE`). Code outside `vendor/` is written for this project. Each row of the first
+table says what the pattern is, where it was seen, and how this version differs. Parts with no outside
 pattern are marked "own design".
 
 | # | Part | Pattern followed | Seen in | How this version differs |
@@ -14,3 +16,13 @@ pattern are marked "own design".
 | 5 | `harness/runner` | A coordinator starts each agent as a fresh run, one per task and step; results go to files; agents never call each other | The SDD harness commands, which start one fresh subagent per task step | Each run is a separate `claude -p` process in its own empty folder, started by a scheduled tick, not a subagent of a main session. |
 | 6 | `harness/proofs` | Own design. The design asks for one script check per task type. | - | Checks return pass, fail or empty; company scripts use exit codes 0, 1 and 3. |
 | 7 | `harness/testing` | Own design. | - | A stub agent program that plays a scripted plan, so no check needs a model. |
+| 8 | `harness/generator` | Agent files with a header (name, description, tools, model) and a body; a short listed tier of skills and a library reached by path | The SDD harness agent files and its two-tier skill sync with a manifest | Everything is made from one company table; block rules are generated `Read(...)` and `Edit(...)` deny entries; a drift check compares the files on disk with a fresh run. |
+| 9 | `harness/roles` | Six-part agent prompt (role, mission, protocol, constraints, fallback, output) | The SDD harness agent files | A format check and a review log with rounds; the final level also needs a dry run of the current file. |
+| 10 | `harness/install` | Project-only install that leaves machine-wide state alone | The SDD harness setup notes on scoped installs | Copy only, inside one folder, with a manifest; never touches the machine. |
+
+## Vendored files
+
+Files copied or adapted from the SDD harness, with permission. None yet.
+
+| # | Our path | Its path in the SDD harness | What changed |
+|---|---|---|---|

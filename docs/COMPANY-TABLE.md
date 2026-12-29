@@ -2,7 +2,9 @@
 
 `company.toml` is the company's own data. It is the single source for every generated file: agent headers,
 skill tables, rule files, block rules and service lists. To change what an agent may use, change this file
-and run `ach gen`. The example is `examples/harbor-bikes/company.toml`.
+and run `ach gen`. The example is `examples/harbor-bikes/company.toml`. The runner refuses to start a run
+while the generated files are missing or differ from what `ach gen` would write now; the task goes to a
+person with the message "run `ach gen`".
 
 The shape is frozen. Later versions of the harness add fields. They never rename or remove one.
 

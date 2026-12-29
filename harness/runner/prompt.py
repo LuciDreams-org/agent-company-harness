@@ -46,17 +46,23 @@ def build(company: Path, task: dict, agent: str, *, closed: list[dict], checker:
           outputs: list[str] | None = None) -> str:
     gen = generated_dir(company, agent)
     short_notes, shared_notes = notes_paths(company, agent)
+    facts = _read(gen / "facts-index.md")
     parts = ["# Rules", _read(gen / "rules.md") or "(no rules)", RULES_WIN,
              "# Your short notes", _read(short_notes) or "(none)",
              "# Shared notes", _read(shared_notes) or "(none)",
              "# Your last closed tasks"]
     parts.append("\n".join(f"- {t['id']}: {t['title']} ({t['state_reason'] or 'done'})" for t in closed) or "(none)")
-    parts += ["# Facts index (open a fact file only when the task needs it)", _read(gen / "facts-index.md") or "(none)"]
+    parts += ["# Facts index (open a fact file only when the task needs it)", facts or "(none)"]
     if checker:
+        maker_rules = _read(generated_dir(company, task["agent"]) / "rules.md") or "(no rules)"
         parts += ["# Work to review",
-                  f"Task {task['id']}: {task['title']}", "Goal:", task["body"] or task["title"],
+                  f"Task {task['id']}: {task['title']}",
+                  f"Made by: {task['agent']}, kind: {task['kind'] or '(none)'}",
+                  "Goal:", task["body"] or task["title"],
+                  "Rules the maker had to follow:", maker_rules,
                   "Output files:", json.dumps(outputs or [], indent=2), CHECKER_HELP]
     else:
         parts += ["# Task", f"Task {task['id']}: {task['title']}", task["body"] or "",
                   "# Messages on this task", "\n".join(_messages(company, task["id"])) or "(none)", RESULT_HELP]
-    return "\n\n".join(p for p in parts if p is not None) + "\n"
+    # Generated text holds a placeholder for the company folder; a run sees the real path.
+    return ("\n\n".join(p for p in parts if p is not None) + "\n").replace("${COMPANY}", str(company))

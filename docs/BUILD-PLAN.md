@@ -29,7 +29,7 @@ Open contradictions in the design are listed in the project's questions file and
 | # | Rule | Where it comes from |
 |---|---|---|
 | 1 | No private data. Every name, address and id is made up. Emails use `example.com`, addresses use `192.0.2.x`, paths use `/path/to/company`. | Requirements 4.1 |
-| 2 | No copied code from the SDD harness. Patterns are re-implemented and listed in `docs/SOURCES.md`. | Requirements 4.2 |
+| 2 | SDD harness code may be copied or adapted, with its maintainer's permission, only under `vendor/sdd-harness/`, each file with a first comment line naming its source, listed in `docs/SOURCES.md` and covered by `NOTICE`. Paths, names and ids of the install the reference copy came from are removed first. Working parts are not rebuilt just to swap in copied code. The overlap lint skips `vendor/` only. | Owner decision, round 2 (replaces requirements 4.2) |
 | 3 | Nothing is read or written outside the project folder. Tests put every temporary file in `.tmp/` inside the project, never in the system temp folder. Real runs and browser runs too. One known exception: Claude Code itself writes its own session files under the user's home folder during a real run (question 17). | Requirements 4.3 |
 | 4 | Every outside service sits behind a small adapter with a fake. | Requirements 4.4 |
 | 5 | Machine-level tools are optional integrations, off by default. The harness never installs or starts them. Nothing is installed with pip. | Requirements 4.5 |

@@ -1,0 +1,13 @@
+# The company scheduler file. One [[job]] per job. All times are UTC.
+
+[[job]]
+name = "runner-tick"
+owner = "checker"
+desc = "Take waiting tasks and start their runs."
+cron = "* * * * *"
+cmd = "harness/bin/ach runner tick"
+managed = true
+criticality = "high"
+timeout = 60
+catchup = false
+autofix = "off"

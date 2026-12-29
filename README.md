@@ -11,4 +11,4 @@ A company keeps its own data (its agents, rules, skills and jobs) in its own pri
 harness into it. Nothing company-specific belongs in this repository. The example company in `examples/` is
 made up.
 
-License: MIT.
+License: MIT. Parts are adapted from the SDD harness with its maintainer's permission: see `NOTICE`.

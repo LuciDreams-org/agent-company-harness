@@ -1,0 +1,121 @@
+"""`ach company check`: the table, the homes, the scheduler file and where runs happen.
+
+Each problem is one line. The check never changes a file.
+"""
+
+from __future__ import annotations
+
+import shlex
+import tomllib
+from pathlib import Path
+
+from harness.company.homes import check_home, load_homes
+from harness.company.table import NAME_RE, Company, CompanyError, load
+
+RULES_FILES = ("CLAUDE.md", "CLAUDE.local.md", ".claude/CLAUDE.md", ".claude/rules")
+JOB_FIELDS = {"name": str, "owner": str, "desc": str, "cron": str, "cmd": str, "managed": bool,
+              "criticality": str, "timeout": int, "catchup": bool, "autofix": str}
+CRITICALITY = ("low", "medium", "high")
+AUTOFIX = ("off", "diagnose-only", "on")
+HARNESS_COMMAND = "harness/bin/ach"
+JOB_FAILURE_KIND = "job-failure"
+
+
+def cmd_words(cmd: str) -> list[str]:
+    try:
+        return shlex.split(cmd)
+    except ValueError as exc:
+        raise CompanyError(f"cmd {cmd!r} cannot be split into words: {exc}") from exc
+
+
+def load_jobs(company: Company) -> list[dict]:
+    path = company.scheduler_file
+    if not path.is_file():
+        raise CompanyError(f"missing scheduler file {path.name}")
+    try:
+        jobs = tomllib.loads(path.read_text(encoding="utf-8")).get("job", [])
+    except tomllib.TOMLDecodeError as exc:
+        raise CompanyError(f"{path.name}: {exc}") from exc
+    if not isinstance(jobs, list):
+        raise CompanyError(f"{path.name}: jobs must be [[job]] tables")
+    return jobs
+
+
+def check_jobs(company: Company) -> list[str]:
+    problems, names = [], set()
+    for number, job in enumerate(load_jobs(company), start=1):
+        if not isinstance(job, dict):
+            problems.append(f"job {number}: must be a table")
+            continue
+        where = f"job {job.get('name', number)}"
+        before = len(problems)
+        for key, kind in JOB_FIELDS.items():
+            value = job.get(key)
+            if not isinstance(value, kind) or (kind is int and isinstance(value, bool)):
+                problems.append(f"{where}: `{key}` is missing or not a {kind.__name__}")
+        if len(problems) > before:
+            continue
+        try:
+            words = cmd_words(job["cmd"])
+        except CompanyError as exc:
+            problems.append(f"{where}: {exc}")
+            continue
+        if not NAME_RE.fullmatch(job["name"]) or job["name"] in names:
+            problems.append(f"{where}: name must be unique, lower-case letters, digits and dashes")
+        names.add(job["name"])
+        owner = job["owner"]
+        if not (owner in company.agents or (owner.startswith("project:") and NAME_RE.fullmatch(owner[8:]))):
+            problems.append(f"{where}: owner must be an agent or project:<folder>, not {owner!r}")
+        elif owner in company.agents and words and words[0] != HARNESS_COMMAND and \
+                company.agents[owner].kind(JOB_FAILURE_KIND) is None:
+            problems.append(f"{where}: owner {owner} gets a task when it fails, so it needs a kind "
+                            f"{JOB_FAILURE_KIND}")
+        if job["criticality"] not in CRITICALITY:
+            problems.append(f"{where}: criticality must be one of {CRITICALITY}")
+        if job["autofix"] not in AUTOFIX:
+            problems.append(f"{where}: autofix must be one of {AUTOFIX}")
+        if len(job["cron"].split()) != 5:
+            problems.append(f"{where}: cron must have 5 fields")
+        if "monitor_only" in job and not isinstance(job["monitor_only"], bool):
+            problems.append(f"{where}: monitor_only must be true or false")
+        if not words:
+            problems.append(f"{where}: empty cmd")
+        elif words[0] != HARNESS_COMMAND:
+            script = (company.root / words[0]).resolve()
+            if not script.is_relative_to(company.root) or not script.is_file():
+                problems.append(f"{where}: command {words[0]} is not a file in the company folder")
+    return problems
+
+
+def check_runs_dir(company: Company) -> list[str]:
+    """A run folder must not sit under a Claude Code rules file: it would load the owners' rules (probe 2
+    showed that every folder above the working folder counts)."""
+    problems = []
+    for folder in (company.runs_dir, *company.runs_dir.parents):
+        for name in RULES_FILES:
+            if (folder / name).exists():
+                problems.append(f"runs_dir: {folder / name} would load into every run; move runs_dir")
+    return problems
+
+
+def check(root: Path, *, runs_dir: bool = True) -> list[str]:
+    try:
+        company = load(root)
+        homes = load_homes(company)
+    except CompanyError as exc:
+        return [str(exc)]
+    problems = []
+    for agent in company.agents.values():
+        if agent.lead.startswith("lead:"):
+            problems.append(f"agent {agent.name}: lead is a lead name, without lead:")
+    if "checker" not in company.agents:
+        problems.append("the roster needs a checker agent")
+    for entry in (*homes.rules, *homes.facts):
+        try:
+            check_home(company, entry.home, entry.id)
+        except CompanyError as exc:
+            problems.append(str(exc))
+    problems += check_jobs(company)
+    if runs_dir:
+        problems += check_runs_dir(company)
+    return problems

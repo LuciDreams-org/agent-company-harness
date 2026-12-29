@@ -29,6 +29,7 @@ class CompanyError(ValueError):
 class Kind:
     name: str
     publishes: bool
+    check: str = ""  # the proof check for this kind; empty means the agent's default_check
 
 
 @dataclass(frozen=True)
@@ -121,6 +122,7 @@ class Company:
 
 
 NAME_RE = re.compile(r"^[a-z][a-z0-9-]{0,62}$")
+RESERVED_HOMES = frozenset({"shared", "owner-session"})
 PLACEHOLDERS = frozenset({"agent", "mcp_config", "run_dir", "prompt_file", "company", "python", "harness"})
 
 
@@ -133,7 +135,7 @@ def _table(value: object, where: str) -> dict:
 def _name(data: object, where: str) -> str:
     """Names become folder names, so they are kept to lower-case letters, digits and dashes."""
     value = _str(_table(data, where), "name", where)
-    if not NAME_RE.match(value):
+    if not NAME_RE.fullmatch(value):
         raise CompanyError(f"{where}: name {value!r} must be lower-case letters, digits and dashes")
     return value
 
@@ -145,17 +147,44 @@ def _int(value: object, where: str) -> int:
 
 
 def _str(data: dict, key: str, where: str, default: str | None = None) -> str:
+    """One line of text: values go into generated file headers, where a line break would add a field."""
     value = data.get(key, default)
     if not isinstance(value, str) or (default is None and not value):
         raise CompanyError(f"{where}: `{key}` must be a non-empty string")
+    if not one_line(value):
+        raise CompanyError(f"{where}: `{key}` must be one line")
     return value
+
+
+def one_line(value: str) -> bool:
+    """No line break or other control character: the value goes into a generated file as one line."""
+    return not any(ord(c) < 32 or ord(c) == 127 or c in "  \u0085" for c in value)
+
+
+def plain_path(value: str) -> bool:
+    """A relative path with no empty, `.` or `..` part: block rules match paths as written."""
+    parts = value.split("/")
+    return (bool(value) and not value.startswith("/") and "\\" not in value and one_line(value)
+            and not any(p in ("", ".", "..") for p in parts))
+
+
+# A tool name, with an optional rule in brackets: `Read`, `mcp__email__search`, `Bash(git *)`.
+TOOL_RE = re.compile(r"[A-Za-z][A-Za-z0-9_.-]*(\([^,()\n]*\))?")
 
 
 def _strs(data: dict, key: str, where: str) -> tuple[str, ...]:
     value = data.get(key, [])
-    if not isinstance(value, list) or not all(isinstance(v, str) and v for v in value):
-        raise CompanyError(f"{where}: `{key}` must be a list of strings")
+    if not isinstance(value, list) or not all(isinstance(v, str) and v and one_line(v) for v in value):
+        raise CompanyError(f"{where}: `{key}` must be a list of one-line strings")
     return tuple(value)
+
+
+def _tools(data: dict, key: str, where: str) -> tuple[str, ...]:
+    tools = _strs(data, key, where)
+    bad = [t for t in tools if not TOOL_RE.fullmatch(t)]
+    if bad:
+        raise CompanyError(f"{where}: `{key}` has a value that is not one tool name: {bad[0]!r}")
+    return tools
 
 
 def _inside(root: Path, relative: str, where: str) -> Path:
@@ -167,6 +196,8 @@ def _inside(root: Path, relative: str, where: str) -> Path:
 
 def _agent(data: dict) -> Agent:
     name = _name(data, "agent")
+    if name in RESERVED_HOMES:
+        raise CompanyError(f"agent {name}: that name is a home for rules, not an agent name")
     where = f"agent {name}"
     services = []
     for use in data.get("services", []):
@@ -180,23 +211,26 @@ def _agent(data: dict) -> Agent:
     for kind in data.get("kinds", []):
         if not isinstance(kind, dict) or not isinstance(kind.get("publishes"), bool):
             raise CompanyError(f"{where}: each kind needs a name and publishes = true or false")
-        kinds.append(Kind(_name(kind, f"{where} kind"), kind["publishes"]))
+        kinds.append(Kind(_name(kind, f"{where} kind"), kind["publishes"], kind.get("check", "")))
     helpers = []
     for helper in data.get("helpers", []):
         hname = _name(helper, f"{where} helper")
         helpers.append(Helper(hname, _str(helper, "description", f"{where} helper {hname}"),
-                              _strs(helper, "tools", f"{where} helper {hname}"),
+                              _tools(helper, "tools", f"{where} helper {hname}"),
                               _str(helper, "model", f"{where} helper {hname}")))
     checks = _strs(data, "checks", where)
     default_check = data.get("default_check", "")
     if default_check and default_check not in checks:
         raise CompanyError(f"{where}: default_check must be one of its checks")
+    for kind in kinds:
+        if not isinstance(kind.check, str) or (kind.check and kind.check not in checks):
+            raise CompanyError(f"{where}: kind {kind.name} check must be one of its checks")
     needs_review = data.get("needs_review", False)
     if not isinstance(needs_review, bool):
         raise CompanyError(f"{where}: needs_review must be true or false")
     return Agent(
         name=name, lead=_str(data, "lead", where), description=_str(data, "description", where),
-        model=_str(data, "model", where), tools=_strs(data, "tools", where), services=tuple(services),
+        model=_str(data, "model", where), tools=_tools(data, "tools", where), services=tuple(services),
         checks=checks, default_check=default_check, needs_review=needs_review, kinds=tuple(kinds),
         helpers=tuple(helpers),
     )
@@ -235,8 +269,8 @@ def load(root: Path) -> Company:
         mcp = svc.get("mcp", {})
         if not isinstance(mcp, dict):
             raise CompanyError(f"service {sname}: mcp must be a table")
-        services[sname] = Service(sname, mcp, _strs(svc, "read_tools", sname), _strs(svc, "draft_tools", sname),
-                                  _strs(svc, "write_tools", sname), _strs(svc, "send_tools", sname))
+        services[sname] = Service(sname, mcp, _tools(svc, "read_tools", sname), _tools(svc, "draft_tools", sname),
+                                  _tools(svc, "write_tools", sname), _tools(svc, "send_tools", sname))
 
     agents = {}
     for data in raw.get("agent", []):

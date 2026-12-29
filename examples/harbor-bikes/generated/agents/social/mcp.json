@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "drive": {
+      "args": [
+        "--folder",
+        "drafts"
+      ],
+      "command": "drive-mcp"
+    }
+  }
+}
