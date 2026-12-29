@@ -1,0 +1,406 @@
+# Agent Company Harness: design
+
+An open-source harness that lets a small company run routine work with a team of AI agents on Claude Code. Work comes from a task board, each agent does it inside clear limits, a checker reviews it, and a person approves anything risky. This is the public design document. A build agent can build the first version from it alone.
+
+**Table 1. Summary**
+
+| # | Part | What it is in one line |
+|---|---|---|
+| 1 | Task board | Two tables: tasks and approvals. Every piece of work is a task. |
+| 2 | Task runner | A scheduled job that starts each agent run as its own process and records how it ended. |
+| 3 | Checker loop | Rejected work goes back to its maker with notes. After 3 rounds a person decides. |
+| 4 | Proof per task | A task closes only when a script check passes. No fitting check means a person closes it. |
+| 5 | Agent files | One file per agent in the SDD harness format. Header, skill table and rules are generated from the company table. |
+| 6 | Limits | The tools line, a per-run list of services, and generated deny rules. No extra framework. |
+| 7 | Coordination | A coordinator starts every agent. Agents never start or message each other. Leads direct their own agents. |
+| 8 | Approvals | Tiers 0 to 3. A person approves or denies by request id. One program performs the approved action once. |
+| 9 | Memory | Four tiers of plain notes files, collected and promoted automatically. |
+| 10 | Skill loop | Skills get short additions every night, a same-night check, a weekly sweep and drafts of new skills. |
+| 11 | Daily plan and report | Two scripts, no model: the plan makes tasks, the report tells the owners what needs them. |
+| 12 | Integrations and going live | Optional tools, off by default. A go-live guide with an undo for every step. |
+
+## 1. What the harness is
+
+1. The harness is code, schemas, generators, checks and docs. It is pulled into a company's own private folder.
+2. The company supplies its own configuration: the company table, role files, skills folder, scheduler file and adapters.
+3. The owners talk to one chat session, the owner session. It is the only CEO. It is not a generated agent.
+4. Under it sits code: a task board, a task runner, a daily plan script and a daily report script.
+5. The roster of agents is company configuration. The harness does not ship a fixed roster.
+6. Only two agent names have special roles in the design: `checker` reviews work, and `developer` is the one agent that may start helper subagents.
+7. An agent exists only if it needs a model to think each time it runs. Work a script can do stays a script.
+8. A task is done only when a script proves it. Anything risky waits for a person in the chat tool.
+
+**Table 2. Harness versus company configuration**
+
+| # | Belongs to the harness | Belongs to the company |
+|---|---|---|
+| 1 | Task board schema, task runner, add-task command | The roster and the department leads |
+| 2 | Agent file format and the generator script | Role files, written by hand in review rounds |
+| 3 | Approval program and the enabled-kinds mechanism | Which action kinds are enabled, and each kind's adapter |
+| 4 | Memory layers and the skill loop scripts | The skills folder and the notes that grow in it |
+| 5 | Daily plan and daily report scripts | The scheduler file and the chat tool adapter |
+| 6 | Fakes, fixtures, the check suite, the replay checker | The company table (see section 4) |
+
+**Relation to the SDD harness.** This design follows the patterns of the SDD harness (https://github.com/Specbound/sdd-harness) where it has one: the agent file format, coordination by a coordinator that starts each agent, memory tiers, the skill loop, the model router, context-saving tools and tracing. No code is copied from it. It has no open-source license, so this harness re-implements the patterns. Its tools are optional integrations a company can switch on (section 10).
+
+## 2. The parts
+
+1. **Task board.** Two tables, tasks and approvals. The schema is SQL migration files that move to Postgres. The first build is tested on a local database inside the repository that needs no server and no root. Run history is not a third table: each run writes an end record.
+2. **Task runner.** A normal job in the company scheduler. Each time it ticks it takes waiting tasks and starts each agent run as a separate process, then exits, so one long run never blocks the next. Taking a task is one atomic step, so two runs can never pick up the same task.
+3. **End record.** Every run leaves a record with the exit code and the duration. This is all the first build records about how a run ended.
+4. **Three ways to add a task.**
+   - A command that any job or person can run.
+   - A chat message such as `task for content-writer: ...`, read by a small router placed in front of the chat bridge.
+   - The daily plan script.
+5. **Failed scheduled jobs become tasks.** A small script reads the scheduler's crash log and adds one task for the job's owner. There is at most one open task per failing job. A job that fails several nights in a row keeps one open task, not one per night.
+6. **Tasks from another agent** go through the board like any other task. An agent never starts another agent.
+7. **Other task sources.** An existing job that found something a script cannot decide may add a task. The checker adds a task when it rejects work.
+8. **Run-now.** A lead can ask for a task to start at once. The command waits and prints the result into the lead's chat. Run-now and the board are one path: run-now creates the task and starts it, so the same record applies.
+
+## 3. How a task moves
+
+1. **A task appears** on the board from one of the sources in section 2.
+2. **The runner hands it to its agent.** The board marks it taken in one step.
+3. **The agent runs** with its own tools, services and skills and writes its result to a file.
+4. **A script runs the task's check.** The task is done only if the check passes. If the check had nothing to look at (for example zero pages found), the task is not marked done.
+5. **The checker reviews every task marked "needs review".** The mark comes from the agent file's default for that kind of work or from whoever creates the task. Anything that will be published or sent has it. A company may name one kind of work that publishes on its own automated gate instead (set in the company table). The checker sees the goal and the work, not the maker's reasoning.
+6. **If the checker rejects the work,** the same task goes back to its maker with the checker's notes. The maker and the checker get 3 rounds at most, then the task goes to a person.
+7. **Risky actions wait for a person** (section 7).
+8. **Stuck work is set aside.** A task that fails twice, or runs twice without producing anything new, stops and goes on the "needs you" list.
+
+**Proof per task type.** Each agent file names a few usual checks for its kind of work (for example: the file exists and is not empty, the page is live, the content gate passed) and marks one as the default. Whoever creates a task can pick one. Otherwise the default is used. If an agent has no check that fits, the runner cannot close the task and a person confirms it. Three further checks are shipped for work the usual ones cannot prove:
+
+**Table 3. Extra checks**
+
+| # | Work | The check |
+|---|---|---|
+| 1 | A public post | The post id is returned and the post page loads. |
+| 2 | A developer task | Tests pass, the diff is reviewed, and screenshots exist at desktop and phone width. |
+| 3 | A hand-off to a code project outside the roster | The project's build status shows the round done and its tests passed. |
+
+## 4. Agents
+
+**The company table.** The company's own data. It gives every scheduled job, every skill and every standing rule exactly one home: an agent, a department lead, `shared`, `owner-session`, or a code project outside the roster. It also holds, per agent, the tools, services, skills, usual checks, default check, model and the "needs review" default. A script confirms that every job, skill and rule has exactly one home. Each job also gets an owner field in the scheduler file.
+
+The home `owner-session` is about the owners' own chat only and goes to no agent. The checker's rules are the rules whose home is `checker`, plus `shared`.
+
+**What "owns a job" means.** The scheduler keeps running the job exactly as before. The owner agent gets a task when the job fails or finds something that needs a decision. A job owned by a code project outside the roster carries the project's name as owner, and a failure becomes a hand-off task for that project.
+
+**Agent file format.** Header with `name`, `description`, `tools` and `model`. Then the parts, in this order:
+
+**Table 4. Parts of an agent file**
+
+| # | Part | Holds |
+|---|---|---|
+| 1 | Role | Who the agent is and who its lead is. |
+| 2 | Core Mission | What it is responsible for and how success is measured. |
+| 3 | Execution Protocol | The steps for each kind of task it gets, and the check that proves the task is done. |
+| 4 | Constraints | What it must never do and what needs approval. |
+| 5 | Safety and Fallback | What to do when blocked and who to hand off to. |
+| 6 | Output | The form of its result, so the checker can verify it. |
+
+**Who writes what.** Role files are written by hand, one per agent, about 100 lines. Nobody types the generated parts. The generator script makes, from the company table:
+
+1. the header (name, description, tools, model),
+2. the agent's own skill table, one row per skill with the file path and one line on when to use it,
+3. the rule files, one line per rule with hard rules first, in two layers: the shared rules, then the lead's rules,
+4. the block rules (section 5).
+
+Rule files have no fixed size, because rule counts differ per agent. To change tools, skills or rules, change the table and run the generator again. Role text changes only through an approved proposal or an owner's edit. A check fails when the generated files on disk differ from what the script makes.
+
+**How a role file gets written, before go-live.**
+
+1. The owner session drafts version 1 from the company table, the skills the agent owns and how the work is done today.
+2. An independent reviewer walks two real past tasks through the file and lists where the agent would go wrong.
+3. The owner session fixes it.
+4. The owners read all role files together and comment.
+5. Each agent does a dry run on one real task, with nothing sent.
+
+**What an agent run loads.** The task runner starts each agent from its own empty working folder. The run loads its rules first (shared rules, then its lead's), then its notes (section 8). It gets only the tools on its list. It does not load the owner session's main rules file or memory index, and it can still read project files by path. Facts such as account ids, file locations and how-to notes are not loaded into every run. The agent gets a short index of them and opens one only when a task needs it. The company's own run guards (hooks) stay active in every agent run.
+
+**Outside text is read first by a step with no tools.** When an agent must read email, web pages or transcripts, a separate model call with no tools turns the text into plain facts, and the agent works from those facts.
+
+**Changes are visible.** The daily report lists every agent file and skill file that changed since the day before.
+
+**Feedback after go-live (judge, diagnose, propose).** The checker's verdict on every task is the score. A weekly script counts rejected and failed tasks per agent, with the reasons. For the agents with the most rejects, one diagnosis run reads the failed tasks and proposes exact line changes to the role file. An owner approves or drops each change. Nothing is applied automatically. Every approved change gets a version number and a date in the file.
+
+**Harbor Bikes example.** Harbor Bikes is a made-up chain of bike shops with an online store. Its roster has 7 agents.
+
+**Table 5. Example roster**
+
+| # | Agent | Lead | Does | A person approves |
+|---|---|---|---|---|
+| 1 | checker | owner session | Reviews anything that will be published or sent | Nothing |
+| 2 | content-writer | marketing | Product guides and the weekly newsletter text | Newsletter sends |
+| 3 | social | marketing | Shop posts and replies | Every post |
+| 4 | support-inbox | shopper care | Reads shopper email, drafts replies, tags issues | Every reply |
+| 5 | finance | finance | Cash, margins, monthly report. Reads and reports only | Nothing. It makes no payments |
+| 6 | ops | engineering | Scheduler health, error review, backups, internal tools | Fixes to jobs that send |
+| 7 | developer | engineering | Online store site and scripts. May start helper subagents | Production deploys |
+
+**Table 6. Example limits and jobs**
+
+| # | Agent | Connected services | Main skills | Jobs it owns |
+|---|---|---|---|---|
+| 1 | checker | None | review-checklist, copy-editing | None |
+| 2 | content-writer | None | weekly-newsletter, product-guide | newsletter-prepare |
+| 3 | social | Shared drive (drafts) | post-writer | None |
+| 4 | support-inbox | Email (read and draft tools only) | reply-drafter | inbox-sweep |
+| 5 | finance | None (read-only scripts) | monthly-report | margin-report |
+| 6 | ops | None (scripts) | job-builder | stock-sync, backup-push, error-review |
+| 7 | developer | Browser helper service | site-check, code-review | None |
+
+The job `stock-sync` is a nightly script that copies stock levels into the online store. It keeps running as a script. `ops` gets a task only when it fails. The job `app-keepalive` belongs to a code project outside the roster named `shop-app`. If it fails, a hand-off task goes to that project.
+
+## 5. Limits
+
+**What is enforced, and how.** The limits come from Claude Code itself. No extra framework does it.
+
+**Table 7. Enforcement**
+
+| # | Limit | How |
+|---|---|---|
+| 1 | Tools | The `tools` line in the agent file. A tool left off the list is absent in the run. Every agent also has Bash, Read, Write, Edit, Glob and Grep. |
+| 2 | Services | The runner starts each run with its own list of connected services, so a service not on the list is absent. Send tools are left off. |
+| 3 | Read-only services | A service is limited to its read and draft tools by leaving the send tools off the list. |
+| 4 | Skills and files | Generated deny rules in the run's settings, made by the generator from the company table. |
+| 5 | Risky actions | Tier 2 actions go only through the approval program (section 7). |
+
+**Claude Code facts the design relies on.**
+
+1. Claude Code has no allow-list for skills. Limits on skills and files are generated deny rules. The general skill tool is on no agent's list. The agent file lists the skill files the agent may use, and the agent opens one only when it needs it. A new skill is on no agent's list until someone adds it to the company table.
+2. Deny entries of the form `Read(...)` and `Edit(...)` work. Deny entries of the form `Glob(...)` and `Grep(...)` are ignored.
+3. A subagent started with the Agent tool inherits the settings its parent already loaded. A separately started `claude -p` process with its own working folder gets that folder's settings. The runner uses the second way, which is why each run starts in its own folder.
+4. A setting meant to skip the main rules file does not work. Agents start from their own folder instead.
+
+**The owner session has no limits.** It can use every tool, skill and service, has no block rules, and directs every agent.
+
+**What limits do not stop.** Every agent has Bash. An agent with Bash can reach any script or key on the machine. The limits stop mistakes and wandering. They are not a security wall and they do not stop an agent that deliberately goes around them. The same holds for approvals. Agents get no separate operating-system account, because they are internal parts of one system. A company that needs a hard wall must add one itself, for example by running agents under a login that cannot open the keys used for sending.
+
+## 6. Coordination
+
+1. A coordinator starts each agent. Agents never start or message each other directly.
+2. The one exception is the `developer` agent. It may start helper subagents: a read-only code explorer, a tester, a diff reviewer, and site checks for desktop width and for phone width as two separate runs. Helpers run on the lighter model tier, at most 4 at a time.
+3. A department lead is a persona of the owner session for one department. A lead gives a task to one of its own agents on the board, with a priority and a due date.
+4. A lead can add messages to a task. The agent answers on the same task and can ask its lead a question there.
+5. A lead can use the run-now option (section 2). The result comes back into the lead's chat, so a lead can work with an agent in one sitting.
+6. Each lead directs the agents of its own department. The owner session directs all of them.
+7. A request to another department's agent goes on the board as a task for that agent.
+8. Work for a code project outside the roster is a hand-off task. The company layer writes the requirements into the project. The project's own agent plans and builds, one session steers each project, and the task closes when the project's build status shows that round done.
+9. Existing jobs that already use helpers keep working as before.
+10. Work that needs one particular owner (their calendar, their accounts, their deals) goes to that owner in the chat tool.
+
+## 7. Approvals
+
+**Rules.**
+
+1. Agents get no send tools. An agent writes a draft and an approval request.
+2. A request is posted in the chat tool with the exact text or action. Either owner approves or denies by request id: `approve <id>` or `deny <id>`. The first answer wins.
+3. Each request is tied to the exact text. If the text changes after approval, the action is refused.
+4. After approval, one small program performs exactly the approved action, once. A second attempt is refused. An unapproved action is not sent.
+5. Only action kinds on the enabled list can be requested. Email is first. Every other kind is refused until its own program is tested.
+6. No answer: the request stays on the "needs you" list in the daily owner report. Nothing approves itself. The agent finishes the parts of the task that need no approval.
+7. The chat router that reads `task for <agent>: ...` also reads `approve <id>` and `deny <id>`. The first chat adapter is Slack. Other chat tools are added as adapters.
+
+**Table 8. Approval tiers**
+
+| # | Tier | Rule | Examples |
+|---|---|---|---|
+| 1 | 0, free | The agent just does it | Reading and analysis, local files, drafts in shared docs, the task board, internal chat notices |
+| 2 | 1, automatic and checked | No person. The checker reviews it and it is logged | Edits to existing published guides, site pages outside a named section, development branches, a push to the site repository that passed the checker |
+| 3 | 2, ask a person | Chat approval, then code performs it once | Posts on public accounts, email or messages to anyone outside, invoices, payments, payroll, payment-service and bank writes, contracts, CRM deletes, live shopper-facing systems, production deploys and merges to main, ad budgets and campaign changes, credentials |
+| 4 | 3, blocked | Never, with no bypass | Moving money out without a person, deleting backups |
+
+Posts are tier 2. Edits to existing published guides are tier 1. Where a table row in a company's own files and this list differ, this list wins unless the company changes its tiers in its configuration. Later, one setting per kind of action can move it from "ask" to "free", so an agent can run fully on its own.
+
+**Existing automatic sends stay as they are.** Scheduled scripts that a company approved before the harness existed (for example a weekly newsletter job that first passes a model check, a digest an owner approved, a monthly report emailed to an outside accountant) are not agents. The harness does not rewrite them. The company lists them once so nothing is double-counted. Campaigns inside outside tools are not changed either.
+
+## 8. Memory
+
+Agents keep notes between runs. Collection and promotion are automatic, with no owner sign-off on lessons. The harness uses the SDD harness memory tiers and its limits as they are.
+
+**Table 9. Layers**
+
+| # | Layer | Tier | What it is | Limit |
+|---|---|---|---|---|
+| 1 | Notes log per agent | warm | Up to 3 one-line notes at the end of each run, plus every reason the checker gives for a rejection | Housekeeping moves old notes to the archive |
+| 2 | Short notes file per agent | hot | Added to every run | 50 lines |
+| 3 | Shared notes file | meta | Lessons that hold for all agents, added to every run | 30 lines |
+| 4 | Notes file per skill | meta | Read together with the skill | 20 lines |
+| 5 | Failed tool calls | warm | Recorded by the task runner, with a warning before the same call is tried again | Housekeeping moves old entries to the archive |
+| 6 | Archive | cold | Old notes moved out of the layers above | None |
+
+The task board replaces the SDD harness hand-off file.
+
+1. **Collect.** A rejection reason goes into the agent's short notes file straight away.
+2. **Promote.** Once a week one model call with no tools groups the notes that repeat and names which ones move up into the short file, the shared file or a skill's notes file. The script, not the model, writes the files.
+3. **Pull.** At the start of each run the runner adds the agent's short notes, the shared notes and its last 3 closed tasks to the prompt, after the rules. One line says that rules win over notes.
+4. **Limits.** The size limits are written in the files and kept by the housekeeping run of the SDD harness, which moves old notes to the archive. No extra code enforces them in the first build (see section 14, item g).
+5. **Rules never change from a lesson.** A lesson never edits a rule file or a role file. Those change only through an approved proposal or an owner's edit. A lesson about one skill goes into that skill (section 9).
+6. **Visible and reversible.** Every new note is listed in the daily report. An owner can delete a note with a single command.
+
+**Session memory tool.** The session-memory tool (optional integration, section 10) is used fully, not for search only. It records what each run does. It loads recent context at the start of a run. It is searched first, before any outside lookup and before work is given to a helper. Every saved note has the current state on top, rewritten in place, and the evidence with source and date below.
+
+**Example.** The checker rejects a `support-inbox` draft because it gives a phone number. The reason is saved as a note for that agent and is in its prompt from the next run on. When the same reason shows up for a second agent, the weekly step moves it to the shared notes. Both appear in the daily report.
+
+## 9. Skills
+
+**Two-tier library.** A short list of skills is in every prompt. The rest of the library is reached by file path through a table in the role file. The generated skill table gives each agent only its own skills, so skills do not fill every prompt.
+
+**The skill loop.** Skills update themselves. The loop is on in the harness. A company can switch it off in its configuration.
+
+1. **Nightly additions.** Every night one run reads the day's signals and adds short lessons to the skill files they belong to. Signals, in order of trust:
+   - an owner's correction written that day, for example "reply inside the same email thread". It always qualifies and goes first;
+   - the reasons the checker gave for rejecting work;
+   - commands that failed during runs.
+2. **When a lesson is written.** Only with a specific piece of evidence, and only if the skill does not already cover it.
+3. **Limits.** Additions only, never a deletion or a rewrite. Each addition is at most 150 characters, with its source and date. At most 3 skills a night. The header of a skill file is never touched. The run may also add a short worked example of at most 400 characters next to the skill.
+4. **One writer.** Every write goes through one script that keeps a backup of the earlier version, so any change can be undone.
+5. **Same-night adversarial check.** A second, separate run checks each update the same night. Does it fix the mistake it came from? Does it contradict anything already in the skill? An update that fails is flagged in the daily report. Each update is listed in the daily report.
+6. **Usage record.** The runner writes a record of every skill use.
+7. **Weekly curator sweep.** A weekly run scores every skill and uses the usage record to mark unused or duplicate skills.
+8. **Conduct notes.** Notes drawn from repeated behaviour. They are used for grading only and are never shown to the agent whose conduct they describe.
+9. **New skills.** New skills are drafted from work that keeps repeating. A new skill is on no agent's list until someone adds it to the company table.
+
+Role file or rule changes always need an owner. The loop never touches them.
+
+**Example.** An owner tells the owner session "the weekly newsletter must name the sale end date". The next night the loop adds one line to `weekly-newsletter`: the rule, the source (owner correction) and the date. Nothing else in that file changes. The check run confirms the line fixes the mistake and contradicts nothing.
+
+## 10. Tool stack
+
+Every integration below is optional and off by default. The harness builds the connection points only: one configuration file that says, per agent run, which integrations are on and how they are reached. The go-live guide has the switch-on steps (section 13). In tests every integration is off.
+
+**Table 10. Tool stack**
+
+| # | Job | Choice | Status |
+|---|---|---|---|
+| 1 | Runtime | Claude Code. Every agent is a Claude Code run that the task runner starts. | Required |
+| 2 | Agent file format | The SDD harness format: Role, Core Mission, Execution Protocol, Constraints, Safety and Fallback, Output, with tools and model in the header. | Required (re-implemented) |
+| 3 | Model choice | The SDD harness model router. A small local classifier scores each request and the router picks the Claude model for it. It is managed: every routing decision is recorded, and the daily report shows what was routed and what it saved. It picks between Claude models only. | Optional, off by default |
+| 4 | Memory | The memory tiers of section 8, the session-memory tool used fully, and the session memory of the context tool. | Tiers required. Tools optional |
+| 5 | Context saving | caveman (short answers), lean-ctx (smaller file reads and searches), RTK (smaller shell output), headroom (smaller prompts). | Optional, off by default |
+| 6 | Learning | The loop of judge, diagnose and propose (section 4), plus the nightly skill loop (section 9). | Required |
+| 7 | Tracing | Raindrop Workshop records every agent run. | Optional, off by default |
+| 8 | Code work | The spec engine, GitNexus, Serena and Impeccable, for the developer agent and code projects. | Optional, off by default |
+| 9 | Guards | The tools line per agent, deny rules, hooks and a local privacy filter. | Required (privacy filter optional) |
+| 10 | Task board | Two tables: tasks and approvals. | Added by this harness |
+| 11 | Approvals | Chat approvals, tiers 0 to 3, the approval program and the enabled list. | Added by this harness |
+| 12 | Daily report | A script, with the "needs you" list. | Added by this harness |
+| 13 | Per-agent limits | Generated deny rules for skills, files and services. | Added by this harness |
+
+Machine-level tools change settings for the whole machine. The harness never installs or reconfigures them by itself. A company switches them on through the go-live guide.
+
+## 11. Daily plan script and daily owner report
+
+Both are scripts. Neither is an agent. There is no separate `ceo` agent: the owner session is the CEO.
+
+**Daily plan script.** It reads failed jobs, open tasks and due dates. It adds tasks to the board for the right owners and sets priorities. It calls no model.
+
+**Daily owner report.** One report to the owners, from the board and the logs. It holds:
+
+1. the "needs you" list: pending approvals, tasks a person must close, set-aside tasks (an unanswered approval stays on it);
+2. the failed jobs and the tasks made for them;
+3. how each run ended (exit code and duration);
+4. every agent file and skill file that changed since the day before;
+5. every new note, and every skill update with the result of its same-night check;
+6. routing decisions and savings, when the model router is on;
+7. any update that failed its check.
+
+The report goes through the chat tool adapter. In a company that already has a daily digest, the "needs you" list is a section of it.
+
+## 12. Checks for the first build
+
+Every check is proven with fixtures and fakes and one fast command that exits non-zero on any failure. No check depends on a model's judgement. Every bug found gets a row in a catalog and a scripted check. The default test command uses a stub agent program and makes no model call.
+
+**Fakes.** The chat tool is a fake that records what would be posted and feeds back approve or deny. The sender writes to an outbox folder and sends nothing. The scheduler is a copy of a sample scheduler file. The skills folder is a fixture folder inside the repository. The database is local. The skill loop never writes to a real skill.
+
+**Tagged real-run suite.** Checks that can only be proven with a real run (a tool left off the list is absent, what a run loads at start) sit in a separate small suite. Each real run starts from an empty working folder inside the repository. At most 10 real runs for one full pass.
+
+**Table 11. Checks**
+
+| # | Check | Proven in the repository with | Repeated at go-live |
+|---|---|---|---|
+| 1 | A task added each of the three ways goes from open to done on script proof | Stub agent, scripted check | No |
+| 2 | A rejected task returns to its maker with the checker's notes, and after 3 rounds goes to a person | Stub maker and checker | No |
+| 3 | A task that fails twice, or runs twice with nothing new, is set aside | Stub agent that fails | No |
+| 4 | A task with no fitting check stays open for a person. A check with nothing to look at does not close it | Fixture task kinds | No |
+| 5 | A tool left off the list is absent in the run | Tagged real run with a fixture tool | No |
+| 6 | A run has its lead's rules and not the main rules file | Tagged real run | No |
+| 7 | A service limited to its read tools cannot send | Fixture service with one read tool and one send tool | The same check against one real service |
+| 8 | Every run leaves an end record with exit code and duration | Stub agent, success and failure | No |
+| 9 | A push to the live site is refused without a checker pass for that exact change | A fixture git repository | Connect the gate to the real site repository |
+| 10 | The developer's site check renders the changed page at desktop and phone width and saves both screenshots | A fixture page | The same check on the real site checkout |
+| 11 | A run loads only the tools on its list and its generated rules file | Fixture tool | With the context tools and session memory switched on |
+| 12 | A job that fails several nights in a row keeps one open task, not one per night | Fixture crash log over several nights | No |
+| 13 | The agent files and rule files on disk are the same as what the generator makes from the table | Fixture company table | No |
+| 14 | Every role file passed its review rounds and one dry run | Review rounds, and a dry run on a fixture task written from a real job or skill description | A dry run on real work |
+| 15 | The run's prompt holds the rules first and the notes after them | Prompt built from fixtures | No |
+| 16 | An owner correction about one skill, planted as a test, shows up the next night as one short added line with its source and date, nothing else in the file changes, and the earlier version can be restored | Fixture skills folder | No |
+| 17 | A failing update is flagged in the daily report | Planted bad update | No |
+| 18 | An approved email goes out once, a second attempt is refused, and an unapproved one is not sent | The outbox sender | One real email to an owner's own address |
+| 19 | Only action kinds on the enabled list can be requested | Fixture kinds | No |
+| 20 | An approval whose text changed after approval is refused | Fixture request | No |
+| 21 | With 2 agent runs active on top of a normal day, owner sessions stay open (cleanup rules on the machine must not close them) | Not provable in a repository | Run on the live machine |
+
+## 13. Going live in a company
+
+1. The harness is pulled into the company's own private folder (a clone or a subtree). Company files live beside it and never in the harness repository.
+2. The company supplies:
+   - its company table;
+   - its role files;
+   - its skills folder (a setting the generator and the skill loop read);
+   - its scheduler file, with an owner field on every job;
+   - its adapters: the chat tool, the sender, and one per enabled approval kind.
+3. A go-live guide in the harness (`docs/GO-LIVE.md`) lists every step in order. Each step names what it changes outside the harness folder and how to undo it.
+4. The steps the guide covers:
+   - add the task runner as one job in the company scheduler;
+   - put the chat router in front of the existing chat bridge;
+   - add the "needs you" section to the daily digest;
+   - switch on the optional integrations one at a time, using the configuration file;
+   - repeat the checks marked in Table 11 against the real services;
+   - dry-run every role file on real work, with nothing sent.
+5. Each step is reversible. Nothing in the guide is run by the harness on its own.
+6. Updates to the harness are pulled the same way. After a pull the company runs the generator and the check command before the next scheduled run.
+7. Existing scheduled scripts keep running. The harness adds an owner to them. It does not rewrite them.
+
+## 14. Later phase
+
+Not in the first build. Keep each one easy to add: do not build them, do not block them.
+
+**Table 12. Later-phase items**
+
+| # | Item | What it is |
+|---|---|---|
+| a | Run limits | 2 runs at a time, 40 a day, a time limit per run. Until then the runner starts every waiting task. |
+| b | Honest run endings | A run that ends without reporting counts as failed. A subscription limit puts the task back without using a retry. A bad login blocks the task at once. |
+| c | Stop nudge | An agent cannot end a run until it reports done, blocked or needs review. 2 nudges at most. |
+| d | Who started it | One field on each run record, person or scheduled job, set by the runner, with stricter rules for job-started runs. |
+| e | Unanswered approvals | An approval that nobody answers never approves itself. The agent finishes the other parts, the item stays on the "needs you" list, and there is one reminder in the daily report, no repeated messages. |
+| f | One alert per failure | The same job with the same error alerts once and clears when it succeeds. |
+| g | Memory limits by code | The size limits of section 8 enforced by code. |
+| h | Evaluation and scoring layer | Seven parts, listed next. |
+
+**Item h, the seven parts.**
+
+1. **Trace and log.** Every step and handoff is logged as one trace, with a score field per step. Candidates: Langfuse, or Opik.
+2. **Deterministic checks before any model.** Schema, tool allow-list, recipient, limits, regex and side effects. Candidates: NeMo Guardrails, or LangChain guardrails middleware.
+3. **Model judges.** Each dimension (correctness, tone, policy, handoff quality) is scored in one structured call per step. Candidates: DeepEval, Phoenix, agentevals.
+4. **Confidence and escalation.** Confidence comes from judge agreement. Escalation levels L0 to L3. The flow score equals the lowest step score. Human review queues take the rest.
+5. **Gold set.** 200 to 500 human-labelled steps, agreement (kappa) per dimension, and calibration (isotonic or Platt).
+6. **Monitoring and ranking.** Audit 5 percent of auto-approved decisions weekly. Re-run the gold set when the judge changes. Rank agents by pairwise or Elo comparison.
+7. **Reward model.** Optional. It ranks drafts cheaply on high-volume steps.
+
+**Room left in the first build.** The first build only has to leave room for item h: every step and handoff already leaves a record that a tracing tool can read later. The end record, the task messages, the checker verdicts and the skill usage record are those records.
+
+## 15. Testing with history
+
+This is a later, company-side step. It is not part of the first build's pass criteria.
+
+1. **Replay checker.** A script that reads a folder of past session records. A record shows what was asked and which tools, files, services and skills were used.
+2. **Scripts only.** The checker uses no model. For each piece of past work it checks that:
+   - the work has exactly one owner in the company table;
+   - the owner's limits would have allowed it (tools, services, skills, files);
+   - every past send or write lands in the right approval tier.
+3. **What the harness ships.** The checker and a made-up sample history for Harbor Bikes, with a sample company table. The sample includes planted failures: work with two owners, work outside its owner's limits, and a send filed under the wrong tier.
+4. **What a company does.** It runs the checker on its own history and fixes its company table where the replay finds a gap. That history never enters this repository. Only the company's private folder holds it.
+5. **Result.** One report per run: counts per finding, and the list of past work that failed each rule.
