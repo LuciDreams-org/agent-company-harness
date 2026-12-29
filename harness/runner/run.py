@@ -18,6 +18,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from harness import proofs, records
+from harness.approvals import requests, tiers
 from harness.board import actions, db
 from harness.board import tasks as board
 from harness.company.table import Company, CompanyError, load
@@ -31,6 +32,7 @@ SET_ASIDE_AFTER = 2  # fails, or repeats of the same output (design section 3, i
 RESULT_STATUSES = ("done", "blocked", "question")
 MAX_NOTES = 3
 MAX_NEW_TASKS = 5  # per run: a run cannot flood the board
+MAX_APPROVALS = 3  # per run: an owner is not flooded with requests
 TIMEOUT_EXIT = 124
 RUNNER_FILES = frozenset({"prompt.md", "result.json", "transcript.jsonl", "stderr.txt", "mcp.json",
                           "prompt-seen.md"})
@@ -251,7 +253,10 @@ def _remember_work(company: Company, task_id: str, run_dir: Path, result: dict) 
     outputs = [str((run_dir / o).resolve()) for o in result.get("outputs", [])]
     work = review.work_file(company, task_id)
     work.parent.mkdir(parents=True, exist_ok=True)
-    work.write_text(json.dumps({"outputs": outputs, "repo": result.get("repo", "")}, indent=2), encoding="utf-8")
+    repo = result.get("repo", "")
+    # The tree is taken when the maker ends: the checker reviews that tree, and the push gate passes only it.
+    tree = review.tree_hash(repo) if isinstance(repo, str) and repo else ""
+    work.write_text(json.dumps({"outputs": outputs, "repo": repo, "tree": tree}, indent=2), encoding="utf-8")
 
 
 def _rel(company: Company, path: Path) -> str:
@@ -282,9 +287,10 @@ def _run(conn, company: Company, task: dict, checker: bool) -> RunOutcome:
             return RunOutcome(task["id"], run_id, 0, 0.0, "needs_person", reason)
         work = json.loads(path.read_text(encoding="utf-8"))
         text = prompts.build(company.root, task, agent, closed=board.last_closed(conn, agent), checker=True,
-                             outputs=work.get("outputs", []))
+                             outputs=work.get("outputs", []), repo=(work.get("repo", ""), work.get("tree", "")))
     else:
-        text = prompts.build(company.root, task, agent, closed=board.last_closed(conn, agent))
+        kinds = tuple(k for k in company.approvals_enabled if not tiers.why_not_requestable(company, k))
+        text = prompts.build(company.root, task, agent, closed=board.last_closed(conn, agent), approval_kinds=kinds)
     run_dir = prepare_run_dir(company, agent, run_id, text)
     exit_code, duration = execute(company, agent, run_dir, task["id"], run_id)
     facts = transcript.parse(run_dir / "transcript.jsonl")
@@ -314,7 +320,22 @@ def _run(conn, company: Company, task: dict, checker: bool) -> RunOutcome:
         if len(new_tasks) > MAX_NEW_TASKS:
             records.write(company.root, "message", who="runner", task_id=task["id"],
                           what=f"{len(new_tasks) - MAX_NEW_TASKS} more new tasks refused: at most {MAX_NEW_TASKS} a run")
+    wanted = result.get("approval_requests")
+    if not checker and exit_code == 0 and state in counted and isinstance(wanted, list) and wanted:
+        _file_approvals(conn, company, task, agent, run_dir, wanted)
     return RunOutcome(task["id"], run_id, exit_code, duration, state, reason, result)
+
+
+def _file_approvals(conn, company: Company, task: dict, agent: str, run_dir: Path, wanted: list) -> None:
+    """File the run's approval requests. A failure here is noted on the task; the run's own result stands."""
+    try:
+        requests.file_requests(conn, company, task, agent, run_dir, wanted[:MAX_APPROVALS])
+    except Exception as exc:  # noqa: BLE001 (the task's state is already set; a person reads the note)
+        records.write(company.root, "message", who="runner", task_id=task["id"],
+                      what=f"approval requests not filed: {type(exc).__name__}: {exc}"[:300])
+    if len(wanted) > MAX_APPROVALS:
+        records.write(company.root, "message", who="runner", task_id=task["id"],
+                      what=f"{len(wanted) - MAX_APPROVALS} more approval requests refused: at most {MAX_APPROVALS} a run")
 
 
 def run_task(company_root: Path, task_id: str, *, checker: bool = False) -> RunOutcome:

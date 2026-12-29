@@ -52,9 +52,13 @@ def finish_checker(conn, company: Company, task: dict, run_id: str, run_dir: Pat
     detail = {"round": task["review_round"] + 1}
     if isinstance(work.get("repo"), str) and work["repo"]:
         detail["repo"] = work["repo"]
-        tree = tree_hash(work["repo"])
-        if tree:  # no tree when git fails: the push gate then has nothing to match and refuses
-            detail["tree"] = tree
+        maker_tree, now = work.get("tree", ""), tree_hash(work["repo"])
+        if maker_tree and maker_tree == now:  # the tree the checker was shown, unchanged during the review
+            detail["tree"] = maker_tree
+        else:  # no tree: the push gate then has nothing to match and refuses
+            records.write(company.root, "message", who="runner", task_id=task["id"], run_id=run_id,
+                          what="the repository changed during the review (or has no commit): the push gate will "
+                               "refuse it")
     reasons = [str(r).strip() for r in result.get("reasons", []) if str(r).strip()]
     if result["verdict"] == "reject" and not reasons:
         return _move(conn, company, task, "needs_person", "checker rejected with no reason", run_id)

@@ -4,6 +4,8 @@ The bridge calls this for every message and posts the reply it prints. Messages 
 
 1. `task for <agent>: <goal>` adds a task. `task for <agent> [<kind>]: <goal>` names the kind; an agent with
    one kind (not counting `job-failure`, which only the failed-jobs script uses) needs none. The first line (up to 80 characters) is the title; the whole message is the body.
+2. `approve <id>` or `deny <id>` answers an approval request. Only an owner may answer; the first answer
+   wins; approving performs the action once (harness/approvals/requests.py).
 Anything else gets a short help reply and changes nothing.
 
 The chat user becomes the identity through the company table: a name in an owner's `chat_users` is
@@ -17,6 +19,7 @@ import re
 from dataclasses import dataclass
 
 from harness import records
+from harness.approvals import requests
 from harness.board import actions, db
 from harness.board import tasks as board
 from harness.company.check import JOB_FAILURE_KIND
@@ -24,8 +27,10 @@ from harness.company.table import Company
 
 TASK_RE = re.compile(r"^\s*task\s+for\s+([a-z][a-z0-9:-]*)\s*(?:\[([a-z][a-z0-9-]*)\])?\s*:\s*(.+)\Z",
                      re.IGNORECASE | re.DOTALL)
+ANSWER_RE = re.compile(r"^\s*(approve|deny)\s+(a-[0-9a-f]{10})\s*\Z", re.IGNORECASE)
 TITLE_CHARS = 80
-HELP = "I read `task for <agent>: <goal>` (add `[<kind>]` after the agent name when it has several kinds)."
+HELP = ("I read `task for <agent>: <goal>` (add `[<kind>]` after the agent name when it has several kinds), "
+        "and, from owners, `approve <id>` and `deny <id>`.")
 
 
 @dataclass
@@ -49,12 +54,33 @@ def _title(goal: str) -> str:
     return first if len(first) <= TITLE_CHARS else first[: TITLE_CHARS - 3].rstrip() + "..."
 
 
+def _answer(company: Company, who: str, approve: bool, approval_id: str) -> Reply:
+    word = "approve" if approve else "deny"
+    conn = db.connect(company.root)
+    try:
+        done = requests.decide(conn, company, approval_id, who=who, approve=approve)
+    except requests.ApprovalError as exc:
+        records.write(company.root, "chat_route", who=who, what=f"{word} {approval_id} refused: {exc}"[:300],
+                      ended="refused")
+        return Reply(False, f"Not done: {exc}")
+    finally:
+        conn.close()
+    records.write(company.root, "chat_route", who=who, what=f"{word} {approval_id}: {done['state']}",
+                  task_id=done["task_id"], ended=done["state"])
+    if done["state"] == "refused":
+        return Reply(False, f"Approved {approval_id}, but it was not performed: {done['refusal']}")
+    return Reply(True, f"Request {approval_id} {done['state']}.")
+
+
 def route(company: Company, chat_user: str, text: str) -> Reply:
     who = identity_of(company, chat_user)
     if not who:
         records.write(company.root, "chat_route", who=f"chat:{chat_user or '?'}", what="refused: unknown chat user",
                       ended="refused")
         return Reply(False, "Sorry, you are not on this company's list of owners or leads.")
+    answer = ANSWER_RE.match(text or "")
+    if answer:
+        return _answer(company, who, answer.group(1).lower() == "approve", answer.group(2))
     match = TASK_RE.match(text or "")
     if not match:
         records.write(company.root, "chat_route", who=who, what="not a command", ended="help")

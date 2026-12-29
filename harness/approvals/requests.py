@@ -1,0 +1,288 @@
+"""Approval requests: file, post, answer, perform (design section 7; plan section 6, rule 14).
+
+1. A run result names `approval_requests`: `{kind, draft, summary}`. The draft file is copied into
+   `state/drafts/<id>/` (no agent can read or edit that folder) and its SHA-256 is kept.
+2. The chat post is built by code from the draft: kind, the draft's own lines verbatim (for email: recipient,
+   subject, body), the draft hash, and the agent's summary only as a separate label.
+3. Only an owner answers, by id; the first answer wins. A command run inside an agent run (`ACH_RUN_ID` set)
+   is refused.
+4. An approved request is performed once by its kind's program. A draft that changed after approval is
+   refused. A second perform is refused.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import importlib
+import os
+import stat
+import unicodedata
+from pathlib import Path
+
+from harness import records
+from harness.approvals import tiers
+from harness.board import reach
+from harness.board import tasks as board
+from harness.company.table import Company
+from harness.proofs import load_adapter
+
+MAX_DRAFT_BYTES = 100_000
+MAX_POST_CHARS = 4000  # a chat post an owner can read in full, untruncated
+MAX_OPEN_PER_AGENT = 5
+SUMMARY_CHARS = 200
+RUN_MARKER = "ACH_RUN_ID"
+# Letters that show as nothing: they could pad or hide text without being control characters.
+INVISIBLE = frozenset("ᅟᅠㅤﾠ⠀")
+
+
+class ApprovalError(ValueError):
+    """An approval request or answer that cannot be done."""
+
+
+class NotSent(Exception):
+    """Raised by a kind program or its adapter when it can prove nothing left. Any other failure inside the
+    program leaves the outcome unknown."""
+
+
+def _now() -> str:
+    return records.now_iso()
+
+
+def draft_hash(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def _program_module(company: Company, kind: str):
+    spec = company.adapters.get(kind, "")
+    module_name = spec.partition(":")[0]
+    try:
+        return importlib.import_module(module_name)
+    except ImportError as exc:
+        raise ApprovalError(f"program for {kind} cannot be loaded: {exc}") from exc
+
+
+def post_text(company: Company, approval_id: str, kind: str, agent: str, task_id: str, draft: str, digest: str,
+              summary: str) -> str:
+    module = _program_module(company, kind)
+    lines = module.post_lines(draft) if hasattr(module, "post_lines") else [draft.rstrip("\n")]
+    # Every draft line carries a "| " prefix, so draft text can never pose as the lines around it.
+    shown = [f"| {line}" for chunk in lines for line in (chunk.split("\n") if chunk else [""])]
+    visible = "".join(c for c in summary if c in "\n\t" or not hidden_characters(c))
+    label = " ".join(visible.split())[:SUMMARY_CHARS] or "(none)"
+    return "\n".join([
+        f"Approval request {approval_id}: {kind}, from {agent} (task {task_id})",
+        "Exactly what will be done (each line starts with |):",
+        *shown,
+        f"draft sha256: {digest}",
+        f"agent's label (not the draft): {label}",
+        f"Reply `approve {approval_id}` or `deny {approval_id}`.",
+    ])
+
+
+def _read_draft(run_dir: Path, draft_name: str) -> bytes:
+    """Read the draft once, from a regular, singly linked file inside the run folder, never through a link.
+    The bytes read are the bytes checked, shown, copied, hashed and later performed."""
+    refused = ApprovalError(f"draft {draft_name} is not a file in the run folder")
+    try:
+        given = run_dir / draft_name
+        source = given.resolve()
+        if given.is_symlink() or not source.is_relative_to(run_dir.resolve()):
+            raise refused
+        expected = os.stat(source, follow_symlinks=False)
+        fd = os.open(source, os.O_RDONLY | os.O_NOFOLLOW)
+    except (OSError, ValueError) as exc:
+        raise refused from exc
+    with os.fdopen(fd, "rb") as f:
+        found = os.fstat(f.fileno())
+        if (not stat.S_ISREG(found.st_mode) or found.st_nlink != 1
+                or (found.st_dev, found.st_ino) != (expected.st_dev, expected.st_ino)):
+            raise refused
+        return f.read(MAX_DRAFT_BYTES + 1)
+
+
+def file_request(conn, company: Company, task: dict, agent: str, run_dir: Path, request: object) -> str:
+    """File one request from a run result. Returns a line for the task's messages."""
+    if not isinstance(request, dict):
+        raise ApprovalError("each approval request must be an object")
+    kind, draft_name, summary = (request.get(k, "") for k in ("kind", "draft", "summary"))
+    if not all(isinstance(v, str) for v in (kind, draft_name, summary)) or not kind or not draft_name:
+        raise ApprovalError("an approval request needs kind and draft as text")
+    reason = tiers.why_not_requestable(company, kind)
+    if reason:
+        raise ApprovalError(reason)
+    open_ones = conn.execute("SELECT COUNT(*) FROM approvals WHERE agent = ? AND state IN ('pending', 'approved')",
+                             (agent,)).fetchone()[0]
+    if open_ones >= MAX_OPEN_PER_AGENT:
+        raise ApprovalError(f"{agent} already has {open_ones} requests waiting for an owner")
+    data = _read_draft(run_dir, draft_name)
+    if len(data) > MAX_DRAFT_BYTES:
+        raise ApprovalError(f"draft {draft_name} is over {MAX_DRAFT_BYTES} bytes")
+    try:
+        draft = data.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise ApprovalError(f"draft {draft_name} is not UTF-8 text") from exc
+    hidden = hidden_characters(draft)
+    if hidden:
+        raise ApprovalError(f"draft {draft_name} holds characters an owner cannot see: {hidden}")
+    module = _program_module(company, kind)
+    problem = module.check_draft(draft) if hasattr(module, "check_draft") else ""
+    if problem:
+        raise ApprovalError(f"draft {draft_name}: {problem}")
+    digest = hashlib.sha256(data).hexdigest()
+    # One draft, one request, in any state: a denied or failed draft is not asked again (change it instead).
+    twin = conn.execute("SELECT id, state FROM approvals WHERE kind = ? AND draft_hash = ?", (kind, digest)).fetchone()
+    if twin:
+        raise ApprovalError(f"the same {kind} draft is already request {twin['id']} ({twin['state']})")
+
+    approval_id = board.new_id("a")
+    text = post_text(company, approval_id, kind, agent, task["id"], draft, digest, summary)
+    if len(text) > MAX_POST_CHARS:
+        raise ApprovalError(f"the chat post would be {len(text)} characters; at most {MAX_POST_CHARS}, so an owner "
+                            "sees all of it")
+    copy = company.state / "drafts" / approval_id / Path(draft_name).name
+    copy.parent.mkdir(parents=True, exist_ok=True)
+    copy.write_bytes(data)
+    conn.execute(
+        "INSERT INTO approvals (id, task_id, agent, kind, draft_path, draft_hash, summary, requested_at) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        (approval_id, task["id"], agent, kind, copy.relative_to(company.root).as_posix(), digest, text, _now()),
+    )
+    records.write(company.root, "approval", who=agent, what=f"requested {kind}", task_id=task["id"],
+                  ended="pending", detail={"approval_id": approval_id, "draft_hash": digest})
+    try:
+        spec = company.adapters.get("chat", "")
+        if not spec:
+            raise ApprovalError("no chat adapter in [adapters]")
+        load_adapter(spec).post(company.root, text)
+    except Exception as exc:  # noqa: BLE001 (the request stays pending and on the "needs you" list)
+        records.write(company.root, "approval", who="runner", what=f"chat post failed: {exc}"[:300],
+                      task_id=task["id"], ended="pending", detail={"approval_id": approval_id})
+        return (f"approval request {approval_id} ({kind}) filed, but the chat post failed: an owner sees it with "
+                "`ach approve list`")
+    return f"approval request {approval_id} ({kind}) posted for an owner"
+
+
+def hidden_characters(text: str) -> str:
+    """Characters that can hide or fake lines when shown: controls (except newline and tab), format
+    characters such as bidi marks and zero-width spaces, and line or paragraph separators."""
+    found = sorted({f"U+{ord(c):04X}" for c in text
+                    if c not in "\n\t" and (c in INVISIBLE
+                                            or unicodedata.category(c) in ("Cc", "Cf", "Zl", "Zp", "Cs", "Co"))})
+    return ", ".join(found[:5])
+
+
+def file_requests(conn, company: Company, task: dict, agent: str, run_dir: Path, requests: list) -> list[str]:
+    lines = []
+    for request in requests:
+        try:
+            lines.append(file_request(conn, company, task, agent, run_dir, request))
+        except (ApprovalError, OSError, ValueError) as exc:  # one bad request never stops the others
+            lines.append(f"approval request refused: {exc}")
+    for line in lines:
+        records.write(company.root, "message", who="runner", what=line, task_id=task["id"])
+    return lines
+
+
+def get(conn, approval_id: str) -> dict:
+    row = conn.execute("SELECT * FROM approvals WHERE id = ?", (approval_id,)).fetchone()
+    if row is None:
+        raise ApprovalError(f"no such approval request: {approval_id}")
+    return dict(row)
+
+
+def list_pending(conn) -> list[dict]:
+    rows = conn.execute("SELECT * FROM approvals WHERE state IN ('pending', 'approved', 'performing') "
+                        "ORDER BY requested_at, id").fetchall()
+    return [dict(r) for r in rows]
+
+
+def _owner_only(company: Company, who: str) -> None:
+    if os.environ.get(RUN_MARKER):
+        raise ApprovalError("approval commands are refused inside an agent run")
+    if not reach.is_owner(company, who):
+        raise ApprovalError(f"only an owner may answer approval requests, not {who}")
+
+
+def decide(conn, company: Company, approval_id: str, *, who: str, approve: bool) -> dict:
+    """The first answer wins. Approving also performs the action, once."""
+    _owner_only(company, who)
+    state = "approved" if approve else "denied"
+    row = conn.execute(
+        "UPDATE approvals SET state = ?, decided_by = ?, decided_at = ? WHERE id = ? AND state = 'pending' "
+        "RETURNING id", (state, who, _now(), approval_id),
+    ).fetchone()
+    if row is None:
+        current = get(conn, approval_id)
+        raise ApprovalError(f"request {approval_id} is already {current['state']}: the first answer wins")
+    approval = get(conn, approval_id)
+    records.write(company.root, "approval", who=who, what=f"{state} {approval['kind']}", task_id=approval["task_id"],
+                  ended=state, detail={"approval_id": approval_id})
+    return perform(conn, company, approval_id, who=who) if approve else approval
+
+
+def perform(conn, company: Company, approval_id: str, *, who: str) -> dict:
+    _owner_only(company, who)
+    row = conn.execute(
+        "UPDATE approvals SET state = 'performing' WHERE id = ? AND state = 'approved' RETURNING id", (approval_id,),
+    ).fetchone()
+    if row is None:
+        current = get(conn, approval_id)
+        raise ApprovalError(f"request {approval_id} is {current['state']}: only an approved request is performed, once")
+    approval = get(conn, approval_id)
+    copy = company.root / approval["draft_path"]
+    try:  # checks before the program runs: a failure here proves nothing was sent
+        blocked = tiers.why_not_requestable(company, approval["kind"])  # an owner's later block still holds
+        if blocked:
+            raise ApprovalError(blocked)
+        data = copy.read_bytes() if copy.is_file() and not copy.is_symlink() else b""
+        if hashlib.sha256(data).hexdigest() != approval["draft_hash"]:  # one read: the bytes checked are the bytes sent
+            raise ApprovalError("the draft changed after it was requested")
+        program = load_adapter(company.adapters[approval["kind"]])
+    except Exception as exc:  # noqa: BLE001 (nothing ran: a refusal)
+        return _refuse(conn, company, approval, exc)
+    try:
+        done = program(company, approval, data.decode("utf-8"))
+    except NotSent as exc:
+        return _refuse(conn, company, approval, exc)
+    except BaseException as exc:
+        # The program failed or was interrupted after it started: it may or may not have sent. The request stays
+        # `performing`, is listed as "outcome unknown", and is never performed again; an owner settles it with
+        # `ach approve resolve` after looking at the outside system.
+        records.write(company.root, "approval", who="runner", what=f"outcome unknown: {type(exc).__name__}: {exc}"[:300],
+                      task_id=approval["task_id"], ended="performing", detail={"approval_id": approval_id})
+        if isinstance(exc, Exception):
+            return get(conn, approval_id)
+        raise
+    conn.execute("UPDATE approvals SET state = 'performed', performed_at = ? WHERE id = ? AND state = 'performing'",
+                 (_now(), approval_id))
+    records.write(company.root, "approval", who="runner", what=f"performed: {done}", task_id=approval["task_id"],
+                  ended="performed", detail={"approval_id": approval_id})
+    return get(conn, approval_id)
+
+
+def _refuse(conn, company: Company, approval: dict, exc: BaseException) -> dict:
+    reason = str(exc) if isinstance(exc, ApprovalError) else f"{type(exc).__name__}: {exc}"[:500]
+    conn.execute("UPDATE approvals SET state = 'refused', refusal = ? WHERE id = ? AND state = 'performing'",
+                 (reason, approval["id"]))
+    records.write(company.root, "approval", who="runner", what=f"refused: {reason}"[:300], task_id=approval["task_id"],
+                  ended="refused", detail={"approval_id": approval["id"]})
+    return get(conn, approval["id"])
+
+
+def resolve(conn, company: Company, approval_id: str, *, who: str, outcome: str, reason: str) -> dict:
+    """An owner settles a request left `performing` by an interrupted perform, after looking at the outside
+    system. Nothing is sent."""
+    _owner_only(company, who)
+    if outcome not in ("performed", "refused") or not reason.strip():
+        raise ApprovalError("resolve needs an outcome (performed or refused) and a reason")
+    row = conn.execute(
+        "UPDATE approvals SET state = ?, refusal = ?, performed_at = ? WHERE id = ? AND state = 'performing' "
+        "RETURNING id", (outcome, reason.strip()[:500], _now() if outcome == "performed" else None, approval_id),
+    ).fetchone()
+    if row is None:
+        raise ApprovalError(f"request {approval_id} is {get(conn, approval_id)['state']}: only a performing one "
+                            "is resolved")
+    approval = get(conn, approval_id)
+    records.write(company.root, "approval", who=who, what=f"resolved as {outcome}: {reason.strip()}"[:300],
+                  task_id=approval["task_id"], ended=outcome, detail={"approval_id": approval_id})
+    return approval

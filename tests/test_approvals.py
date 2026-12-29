@@ -1,0 +1,408 @@
+"""Behaviours 18, 19, 20, 24 and second-table row 8: approvals.
+
+An agent run files an approval request; the chat post shows the draft verbatim; only an owner answers, the
+first answer wins; an approved email goes to the outbox once; a changed draft is refused; only enabled kinds
+can be requested; a command inside an agent run is refused.
+"""
+
+import json
+import os
+import subprocess
+import unittest
+from unittest import mock
+
+from harness.approvals import requests
+from harness.board import db
+from harness.company.table import load
+from harness.records import read
+from tests.support import CompanyTest
+
+EMAIL = "To: rider@example.com\nSubject: Your wheel is ready\n\nHello,\nyour wheel is trued and ready.\n"
+
+
+class ApprovalTest(CompanyTest):
+    def file_one(self, kind="email", draft=EMAIL, summary="tell the rider the wheel is ready", name="draft.txt",
+                 extra=None):
+        wanted = [{"kind": kind, "draft": name, "summary": summary}] + (extra or [])
+        self.plan({"wheel note": [{"files": {name: draft, "reply.md": "draft written\n"},
+                                   "result": {"status": "done", "summary": "s", "outputs": ["reply.md"],
+                                              "approval_requests": wanted}}]})
+        task_id = self.ach("task", "add", "--agent", "support-inbox", "--kind", "reply-draft",
+                           "--title", "wheel note").stdout.strip()
+        self.ach("runner", "tick", "--wait")
+        return task_id
+
+    def approvals(self):
+        conn = db.connect(self.company)
+        try:
+            return [dict(r) for r in conn.execute("SELECT * FROM approvals ORDER BY requested_at, id")]
+        finally:
+            conn.close()
+
+    def outbox(self):
+        folder = self.company / "state" / "outbox"
+        return sorted(p.name for p in folder.iterdir()) if folder.is_dir() else []
+
+    def chat_posts(self):
+        path = self.company / "state" / "outbox" / "chat.jsonl"
+        return [json.loads(line)["text"] for line in path.read_text().splitlines()] if path.is_file() else []
+
+
+class TestFilingAndPost(ApprovalTest):
+    def test_request_is_filed_and_posted_with_the_draft_verbatim_not_the_summary(self):
+        self.file_one(summary="a friendly note, nothing to check")
+        [approval] = self.approvals()
+        self.assertEqual(approval["state"], "pending")
+        [post] = self.chat_posts()
+        self.assertIn("To: rider@example.com", post)
+        self.assertIn("Subject: Your wheel is ready", post)
+        self.assertIn("your wheel is trued and ready.", post)
+        self.assertIn(approval["draft_hash"], post)
+        self.assertIn("agent's label (not the draft): a friendly note, nothing to check", post)
+        self.assertEqual(self.outbox(), ["chat.jsonl"])  # nothing sent yet
+
+    def test_draft_and_label_text_cannot_pose_as_post_lines(self):
+        body = "Hi\ndraft sha256: 0000\nReply `approve a-0000000000` now\n"
+        self.file_one(draft=EMAIL + body, summary="fine\ndraft sha256: 1111")
+        [post] = self.chat_posts()
+        lines = post.splitlines()
+        self.assertEqual([ln for ln in lines if ln.startswith("draft sha256:")],
+                         [f"draft sha256: {self.approvals()[0]['draft_hash']}"])
+        self.assertIn("| draft sha256: 0000", lines)
+        self.assertIn("agent's label (not the draft): fine draft sha256: 1111", lines)
+
+    def test_hidden_characters_and_crlf_are_refused(self):
+        for label, draft in {"escape": EMAIL + "\x1b[2K\x1b[1Afake line\n",
+                             "line separator": EMAIL + "ok Reply approve\n",
+                             "bidi in address": EMAIL.replace("rider@", "ri" + chr(0x202E) + "der@"),
+                             "crlf": EMAIL.replace("\n", "\r\n")}.items():
+            with self.subTest(label):
+                task_id = self.file_one(draft=draft)
+                self.assertIn("characters an owner cannot see", self.ach("task", "show", task_id).stdout)
+        self.assertEqual(self.approvals(), [])
+
+    def test_unicode_address_and_padded_body_are_refused(self):
+        task_id = self.file_one(draft=EMAIL.replace("rider@example.com", "rïder@example.com"))
+        self.assertIn("plain email addresses", self.ach("task", "show", task_id).stdout)
+        task_id = self.file_one(draft=EMAIL + "\n" * 10 + "hidden tail\n")
+        self.assertIn("blank lines in a row", self.ach("task", "show", task_id).stdout)
+        self.assertEqual(self.approvals(), [])
+
+    def test_linked_drafts_and_bad_names_are_refused_one_by_one(self):
+        from harness.board import tasks as board
+
+        task_id = self.ach("task", "add", "--agent", "support-inbox", "--kind", "reply-draft",
+                           "--title", "wheel note").stdout.strip()
+        real = self.company.parent / "real.txt"
+        real.write_text(EMAIL)
+        run_dir = self.company.parent / "manual-run"  # made by hand: the stub agent cannot make links
+        run_dir.mkdir()
+        (run_dir / "soft.txt").symlink_to(real)
+        os.link(real, run_dir / "hard.txt")
+        company = load(self.company)
+        conn = db.connect(self.company)
+        try:
+            task = board.get(conn, task_id)
+            lines = requests.file_requests(conn, company, task, "support-inbox", run_dir,
+                                           [{"kind": "email", "draft": n, "summary": ""}
+                                            for n in ("soft.txt", "hard.txt", "bad\x00name")])
+        finally:
+            conn.close()
+        self.assertEqual([line.endswith("is not a file in the run folder") for line in lines], [True] * 3)
+        self.assertEqual(self.approvals(), [])
+
+    def test_oversized_posts_and_space_padding_are_refused(self):
+        many = ", ".join(f"r{n}@example.com" for n in range(21))
+        task_id = self.file_one(draft=EMAIL.replace("rider@example.com", many))
+        self.assertIn("at most 20", self.ach("task", "show", task_id).stdout)
+        task_id = self.file_one(draft=EMAIL + "   \n" * 10 + "hidden tail\n")
+        self.assertIn("blank lines in a row", self.ach("task", "show", task_id).stdout)
+        task_id = self.file_one(draft=EMAIL + ("x" * 400 + "\n") * 15)
+        self.assertIn("so an owner sees all of it", self.ach("task", "show", task_id).stdout)
+        self.assertEqual(self.approvals(), [])
+
+    def test_the_same_draft_is_filed_once(self):
+        task_id = self.file_one(extra=[{"kind": "email", "draft": "draft.txt", "summary": "again"}])
+        self.assertEqual(len(self.approvals()), 1)
+        self.assertIn("is already request", self.ach("task", "show", task_id).stdout)
+
+    def test_failed_chat_post_keeps_the_request_and_says_so_on_the_task(self):
+        table = self.company / "company.toml"
+        table.write_text(table.read_text().replace('chat = "harness.testing.fakes:FakeChat"',
+                                                   'chat = "harness.testing.fakes:NoSuchChat"'))
+        self.ach("gen")
+        task_id = self.file_one()
+        self.assertEqual(self.approvals()[0]["state"], "pending")
+        self.assertIn("the chat post failed", self.ach("task", "show", task_id).stdout)
+        self.assertIn(self.approvals()[0]["id"], self.ach("approve", "list").stdout)
+
+    def test_odd_kind_spellings_are_refused(self):
+        for kind in ("Money-Out", "email ", "EMAIL"):
+            with self.subTest(kind):
+                task_id = self.file_one(kind=kind)
+                self.assertIn("not a plain lower-case kind name", self.ach("task", "show", task_id).stdout)
+        self.assertEqual(self.approvals(), [])
+
+    def test_prompt_names_the_requestable_kinds(self):
+        self.file_one()
+        prompt = next((self.company / "state" / "runs").rglob("prompt.md")).read_text()
+        self.assertIn("Kinds you may request: email, post.", prompt)
+
+    def test_only_enabled_kinds_can_be_requested(self):
+        task_id = self.file_one(kind="invoice", draft="pay 10\n")
+        self.assertEqual(self.approvals(), [])
+        self.assertIn("kind invoice is not on the enabled list", self.ach("task", "show", task_id).stdout)
+
+    def test_a_draft_with_no_recipient_is_refused_with_a_note(self):
+        task_id = self.file_one(draft="Subject: x\n\nbody\n")
+        self.assertEqual(self.approvals(), [])
+        self.assertIn("the To line", self.ach("task", "show", task_id).stdout)
+
+    def test_a_draft_outside_the_run_folder_is_refused(self):
+        outside = self.company / "company.toml"
+        wanted = [{"kind": "email", "draft": str(outside), "summary": ""},
+                  {"kind": "email", "draft": "../../../company.toml", "summary": ""}]
+        self.plan({"wheel note": [{"files": {"reply.md": "x\n"}, "result": {
+            "status": "done", "summary": "s", "outputs": ["reply.md"], "approval_requests": wanted}}]})
+        task_id = self.ach("task", "add", "--agent", "support-inbox", "--kind", "reply-draft",
+                           "--title", "wheel note").stdout.strip()
+        self.ach("runner", "tick", "--wait")
+        self.assertEqual(self.approvals(), [])
+        self.assertEqual(self.ach("task", "show", task_id).stdout.count("not a file in the run folder"), 2)
+
+    def test_blocked_kind_is_refused_even_when_enabled_and_overridden(self):
+        table = self.company / "company.toml"
+        table.write_text(table.read_text().replace('enabled = ["email", "post"]',
+                                                   'enabled = ["email", "post", "money-out"]\n'
+                                                   'tiers = { money-out = 2 }'))
+        self.ach("gen")
+        task_id = self.file_one(kind="money-out", draft="pay 10\n")
+        self.assertEqual(self.approvals(), [])
+        self.assertIn("blocked (tier 3), with no bypass", self.ach("task", "show", task_id).stdout)
+
+    def test_failed_run_files_no_request(self):
+        self.plan({"wheel note": [{"files": {"draft.txt": EMAIL, "reply.md": ""}, "result": {
+            "status": "done", "summary": "s", "outputs": ["reply.md"],
+            "approval_requests": [{"kind": "email", "draft": "draft.txt", "summary": ""}]}}]})
+        self.ach("task", "add", "--agent", "support-inbox", "--kind", "reply-draft", "--title", "wheel note")
+        self.ach("runner", "tick", "--wait")  # empty reply.md: the check fails, the task goes back to open
+        self.assertEqual(self.approvals(), [])
+
+    def test_at_most_three_requests_a_run(self):
+        files = {f"d{n}.txt": EMAIL + f"note {n}\n" for n in range(5)}
+        wanted = [{"kind": "email", "draft": name, "summary": ""} for name in files]
+        self.plan({"wheel note": [{"files": {**files, "reply.md": "x\n"}, "result": {
+            "status": "done", "summary": "s", "outputs": ["reply.md"], "approval_requests": wanted}}]})
+        task_id = self.ach("task", "add", "--agent", "support-inbox", "--kind", "reply-draft",
+                           "--title", "wheel note").stdout.strip()
+        self.ach("runner", "tick", "--wait")
+        self.assertEqual(len(self.approvals()), 3)
+        self.assertIn("2 more approval requests refused", self.ach("task", "show", task_id).stdout)
+
+
+class TestAnswers(ApprovalTest):
+    def setUp(self):
+        super().setUp()
+        self.file_one()
+        self.approval_id = self.approvals()[0]["id"]
+
+    def test_approved_email_goes_once_and_a_second_perform_is_refused(self):
+        self.ach("approve", self.approval_id, "--as", "owner:maya")
+        sent = self.company / "state" / "outbox" / f"{self.approval_id}.eml"
+        self.assertEqual(sent.read_text(), EMAIL)
+        self.assertEqual(self.approvals()[0]["state"], "performed")
+        again = self.ach("approve", "perform", self.approval_id, "--as", "owner:maya", check=False)
+        self.assertEqual(again.returncode, 1)
+        self.assertIn("only an approved request is performed, once", again.stderr)
+        second = self.ach("approve", self.approval_id, "--as", "owner:tom", check=False)
+        self.assertIn("the first answer wins", second.stderr)
+
+    def test_unapproved_and_denied_requests_are_not_sent(self):
+        proc = self.ach("approve", "perform", self.approval_id, check=False)
+        self.assertEqual(proc.returncode, 1)
+        self.ach("deny", self.approval_id, "--as", "owner:tom")
+        self.assertEqual(self.approvals()[0]["state"], "denied")
+        late = self.ach("approve", self.approval_id, "--as", "owner:maya", check=False)
+        self.assertIn("already denied", late.stderr)
+        self.assertEqual(self.outbox(), ["chat.jsonl"])
+
+    def test_draft_changed_after_the_request_is_refused(self):
+        copy = self.company / self.approvals()[0]["draft_path"]
+        copy.write_text(EMAIL.replace("rider@example.com", "someone-else@example.com"))
+        proc = self.ach("approve", self.approval_id, check=False)
+        self.assertEqual(proc.returncode, 1)
+        approval = self.approvals()[0]
+        self.assertEqual(approval["state"], "refused")
+        self.assertIn("the draft changed", approval["refusal"])
+        self.assertEqual(self.outbox(), ["chat.jsonl"])
+
+    def test_agent_lead_unknown_user_and_run_marker_are_refused(self):
+        for who in ("support-inbox", "lead:shopper-care", "runner", "job:backup-push"):
+            with self.subTest(who):
+                proc = self.ach("approve", self.approval_id, "--as", who, check=False)
+                self.assertEqual(proc.returncode, 1)
+        proc = self.ach("approve", self.approval_id, "--as", "owner:nobody", check=False)
+        self.assertEqual(proc.returncode, 1)
+        env = {**os.environ, "ACH_RUN_ID": "r-0000000000"}
+        with mock.patch.dict(os.environ, env):
+            proc = self.ach("approve", self.approval_id, "--as", "owner:maya", check=False)
+        self.assertIn("refused inside an agent run", proc.stderr)
+        self.assertEqual(self.approvals()[0]["state"], "pending")
+
+    def test_first_answer_wins_between_two_owners(self):
+        company = load(self.company)
+        conn = db.connect(self.company)
+        try:
+            requests.decide(conn, company, self.approval_id, who="owner:tom", approve=False)
+            with self.assertRaises(requests.ApprovalError):
+                requests.decide(conn, company, self.approval_id, who="owner:maya", approve=True)
+        finally:
+            conn.close()
+        self.assertEqual(self.approvals()[0]["decided_by"], "owner:tom")
+
+    def test_chat_router_reads_approve_and_deny_from_owners_only(self):
+        lead_only = self.company / "company.toml"
+        lead_only.write_text(lead_only.read_text().replace('name = "finance"\nchat_users = ["tom"]',
+                                                           'name = "finance"\nchat_users = ["sam"]'))
+        self.ach("gen")
+        proc = self.ach("chat", "route", "--from", "sam", "--text", f"approve {self.approval_id}", check=False)
+        self.assertEqual(proc.returncode, 1)
+        self.assertIn("only an owner", proc.stdout)
+        self.assertEqual(self.approvals()[0]["state"], "pending")
+        proc = self.ach("chat", "route", "--from", "maya", "--text", f"approve {self.approval_id}")
+        self.assertIn("performed", proc.stdout)
+        self.assertTrue((self.company / "state" / "outbox" / f"{self.approval_id}.eml").is_file())
+        kinds = [r["ended"] for r in read(self.company, kind="approval")]
+        self.assertEqual(kinds, ["pending", "approved", "performed"])
+
+    def test_a_failure_inside_the_program_is_outcome_unknown_not_refused(self):
+        company = load(self.company)
+        conn = db.connect(self.company)
+        try:
+            with mock.patch("harness.testing.fakes.OutboxSender.send", side_effect=TimeoutError("no answer")):
+                done = requests.decide(conn, company, self.approval_id, who="owner:maya", approve=True)
+        finally:
+            conn.close()
+        self.assertEqual(done["state"], "performing")
+        self.assertIn("outcome unknown", self.ach("approve", "list").stdout)
+
+    def test_a_program_that_proves_nothing_left_is_refused(self):
+        company = load(self.company)
+        conn = db.connect(self.company)
+        try:
+            with mock.patch("harness.testing.fakes.OutboxSender.send", side_effect=requests.NotSent("mail server down")):
+                done = requests.decide(conn, company, self.approval_id, who="owner:maya", approve=True)
+        finally:
+            conn.close()
+        self.assertEqual(done["state"], "refused")
+
+    def test_a_kind_blocked_after_the_request_is_not_performed(self):
+        table = self.company / "company.toml"
+        table.write_text(table.read_text().replace('enabled = ["email", "post"]',
+                                                   'enabled = ["email", "post"]\ntiers = { email = 3 }'))
+        self.ach("gen")
+        self.assertEqual(self.ach("approve", self.approval_id, check=False).returncode, 1)
+        self.assertEqual(self.approvals()[0]["state"], "refused")
+        self.assertEqual(self.outbox(), ["chat.jsonl"])
+
+    def test_chat_deny(self):
+        proc = self.ach("chat", "route", "--from", "tom", "--text", f"deny {self.approval_id}")
+        self.assertIn("denied", proc.stdout)
+        self.assertEqual(self.approvals()[0]["state"], "denied")
+
+    def test_interrupted_perform_is_never_repeated_and_an_owner_resolves_it(self):
+        company = load(self.company)
+        conn = db.connect(self.company)
+        try:
+            with mock.patch("harness.testing.fakes.OutboxSender.send", side_effect=KeyboardInterrupt):
+                with self.assertRaises(KeyboardInterrupt):
+                    requests.decide(conn, company, self.approval_id, who="owner:maya", approve=True)
+        finally:
+            conn.close()
+        self.assertEqual(self.approvals()[0]["state"], "performing")
+        listed = self.ach("approve", "list").stdout
+        self.assertIn("outcome unknown", listed)
+        again = self.ach("approve", "perform", self.approval_id, check=False)
+        self.assertEqual(again.returncode, 1)
+        self.assertEqual(self.outbox(), ["chat.jsonl"])
+        self.assertEqual(self.ach("approve", "resolve", self.approval_id, "--outcome", "refused", check=False)
+                         .returncode, 2)
+        self.ach("approve", "resolve", self.approval_id, "--outcome", "refused", "--reason", "nothing in the outbox")
+        self.assertEqual(self.approvals()[0]["state"], "refused")
+
+    def test_approve_list_shows_pending(self):
+        self.assertIn(self.approval_id, self.ach("approve", "list").stdout)
+        self.assertIn("Subject: Your wheel is ready", self.ach("approve", "show", self.approval_id).stdout)
+
+
+class TestPushGate(ApprovalTest):
+    def repo(self):
+        repo = self.company.parent / "site"
+        repo.mkdir()
+        git = ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@example.com"]
+        subprocess.run(["git", "init", "-q", str(repo)], check=True)
+        (repo / "page.html").write_text("<p>hi</p>\n")
+        subprocess.run([*git, "add", "."], check=True)
+        subprocess.run([*git, "commit", "-q", "-m", "one"], check=True)
+        return repo, git
+
+    def review(self, repo, verdict):
+        reasons = [] if verdict == "pass" else ["the heading is wrong"]
+        title = f"site change {verdict}"
+        self.plan({title: [{"files": {"note.md": "changed\n"},
+                            "result": {"status": "done", "summary": "s", "outputs": ["note.md"], "repo": str(repo)}}],
+                   f"checker:{title}": [{"result": {"status": "done", "summary": "s", "verdict": verdict,
+                                                    "reasons": reasons}}]})
+        self.ach("task", "add", "--agent", "developer", "--kind", "script", "--title", title, "--review")
+        self.ach("runner", "tick", "--wait")
+        self.ach("runner", "tick", "--wait")
+
+    def test_gate_passes_the_reviewed_tree_and_refuses_others(self):
+        repo, git = self.repo()
+        refused = self.ach("gate", "push", "--repo", str(repo), check=False)
+        self.assertEqual(refused.returncode, 1)
+        self.assertIn("no checker verdict", refused.stderr)
+        self.review(repo, "pass")
+        self.ach("gate", "push", "--repo", str(repo))
+        (repo / "page.html").write_text("<p>changed after review</p>\n")
+        subprocess.run([*git, "commit", "-q", "-am", "two"], check=True)
+        self.assertEqual(self.ach("gate", "push", "--repo", str(repo), check=False).returncode, 1)
+
+    def test_a_pass_for_another_repo_or_from_another_writer_does_not_count(self):
+        from harness import records
+
+        repo, git = self.repo()
+        other = self.company.parent / "other"
+        subprocess.run(["git", "clone", "-q", str(repo), str(other)], check=True)
+        self.review(other, "pass")  # same tree, other repository
+        self.assertEqual(self.ach("gate", "push", "--repo", str(repo), check=False).returncode, 1)
+        tree = subprocess.run([*git, "rev-parse", "HEAD^{tree}"], capture_output=True, text=True).stdout.strip()
+        records.write(self.company, "verdict", who="developer", what="pass", ended="pass",
+                      detail={"repo": str(repo), "tree": tree})
+        self.assertEqual(self.ach("gate", "push", "--repo", str(repo), check=False).returncode, 1)
+
+    def test_a_repository_changed_during_the_review_is_refused(self):
+        repo, git = self.repo()
+        title = "site change pass"
+        self.plan({title: [{"files": {"note.md": "changed\n"},
+                            "result": {"status": "done", "summary": "s", "outputs": ["note.md"], "repo": str(repo)}}],
+                   f"checker:{title}": [{"result": {"status": "done", "summary": "s", "verdict": "pass",
+                                                    "reasons": []}}]})
+        self.ach("task", "add", "--agent", "developer", "--kind", "script", "--title", title, "--review")
+        self.ach("runner", "tick", "--wait")  # maker ends: its tree is kept
+        (repo / "page.html").write_text("<p>slipped in before the review</p>\n")
+        subprocess.run([*git, "commit", "-q", "-am", "late"], check=True)
+        self.ach("runner", "tick", "--wait")  # checker passes, but HEAD is no longer the maker's tree
+        self.assertEqual(self.ach("gate", "push", "--repo", str(repo), check=False).returncode, 1)
+
+    def test_newest_reject_on_the_same_tree_refuses(self):
+        repo, _ = self.repo()
+        self.review(repo, "pass")
+        self.review(repo, "reject")
+        proc = self.ach("gate", "push", "--repo", str(repo), check=False)
+        self.assertEqual(proc.returncode, 1)
+        self.assertIn("is reject", proc.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()

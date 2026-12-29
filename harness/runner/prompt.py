@@ -42,8 +42,19 @@ def _messages(company: Path, task_id: str) -> list[str]:
     return [f"- {r['who']}: {r['what']}" for r in records.read(company, task_id=task_id, kind="message")]
 
 
+def approvals_help(kinds: tuple[str, ...]) -> str:
+    if not kinds:
+        return "No approval kinds are enabled: do not file approval requests."
+    return (f"You cannot send anything yourself. To ask an owner to send something, write a draft file in your "
+            f"working folder and list it in approval_requests. Kinds you may request: {', '.join(kinds)}. "
+            "An email draft is a To: line, a Subject: line, a blank line, then the body. A post draft is the post "
+            "text. The owner sees the draft itself; your summary is only a label. Finish the parts that need "
+            "no approval.")
+
+
 def build(company: Path, task: dict, agent: str, *, closed: list[dict], checker: bool = False,
-          outputs: list[str] | None = None) -> str:
+          outputs: list[str] | None = None, approval_kinds: tuple[str, ...] = (),
+          repo: tuple[str, str] = ("", "")) -> str:
     gen = generated_dir(company, agent)
     short_notes, shared_notes = notes_paths(company, agent)
     facts = _read(gen / "facts-index.md")
@@ -60,9 +71,15 @@ def build(company: Path, task: dict, agent: str, *, closed: list[dict], checker:
                   f"Made by: {task['agent']}, kind: {task['kind'] or '(none)'}",
                   "Goal:", task["body"] or task["title"],
                   "Rules the maker had to follow:", maker_rules,
-                  "Output files:", json.dumps(outputs or [], indent=2), CHECKER_HELP]
+                  "Output files:", json.dumps(outputs or [], indent=2)]
+        if repo[0]:
+            parts += [f"Repository changed: {repo[0]}, tree {repo[1] or '(none)'}. A pass lets exactly this tree "
+                      "be pushed: review the change in the repository itself (git log and git diff), not only "
+                      "the output files. Do not change the repository."]
+        parts.append(CHECKER_HELP)
     else:
         parts += ["# Task", f"Task {task['id']}: {task['title']}", task["body"] or "",
-                  "# Messages on this task", "\n".join(_messages(company, task["id"])) or "(none)", RESULT_HELP]
+                  "# Messages on this task", "\n".join(_messages(company, task["id"])) or "(none)", RESULT_HELP,
+                  approvals_help(approval_kinds)]
     # Generated text holds a placeholder for the company folder; a run sees the real path.
     return ("\n\n".join(p for p in parts if p is not None) + "\n").replace("${COMPANY}", str(company))

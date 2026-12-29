@@ -22,6 +22,7 @@ pattern are marked "own design".
 | 11 | `harness/jobs` | Own design. The design asks that a failed scheduled job becomes one task for its owner. | - | Reads the scheduler's crash log from a saved offset; one open task per job. |
 | 12 | `harness/chat` | Own design. A small router in front of an existing chat bridge. | - | One regular expression per command; the chat user maps to an owner or lead through the company table. |
 | 13 | `harness/sitecheck` | Desktop and phone screenshots of a changed page before it ships | The SDD harness dev workflow rule that web work gets screenshots at two widths | One command, run through a browser launcher named in an environment variable; fails with UNPROVEN without one. |
+| 14 | `harness/approvals` | Own design. The design's approval rules and tier table. | - | Drafts are copied and hashed at request time; the chat post is built by code from the draft; one compare-and-set per answer and per perform; the push gate compares the checker's tree hash. |
 
 ## Vendored files
 

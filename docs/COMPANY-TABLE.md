@@ -64,12 +64,21 @@ One block per connected service (an MCP server).
 
 | # | Field | Meaning |
 |---|---|---|
-| 1 | `approvals.enabled` | Action kinds agents may request. Each needs its own tested program. |
-| 2 | `approvals.tiers` | Optional table `kind = tier` that changes the default tier list. |
-| 3 | `adapters.*` | `module:attribute` of each adapter: `chat`, `sender`, `poster`, `model`, and one per enabled kind. |
+| 1 | `approvals.enabled` | Action kinds agents may request. Each needs its own tested program. A kind is requestable only when it is enabled, in tier 2 and has a program. |
+| 2 | `approvals.tiers` | Optional table `kind = tier` that changes the default tier list (`harness/approvals/tiers.py`). A kind blocked in the default list (tier 3: `money-out`, `delete-backup`) stays blocked; there is no bypass. |
+| 3 | `adapters.*` | `module:attribute` of each adapter: `chat` (`post(company_root, text)`), `sender` (`send(company_root, approval_id, to, subject, body)`), `poster` (`post(company_root, approval_id, text)` returning a post id, and `post_loads(post_id)`), `model`, and one program per enabled kind (`perform(company, approval, draft_text)`). |
 | 4 | `runner.agent_command` | The command that starts one run. Placeholders: `{agent}`, `{mcp_config}`, `{run_dir}`, `{prompt_file}`, `{company}`, `{python}`, `{harness}`. The prompt arrives on standard input. |
 | 5 | `runner.test_command` | The command the `dev-task` check runs. |
 | 6 | `site_check.desktop_width`, `site_check.phone_width` | Screenshot widths. The browser launcher comes from the `ACH_BROWSER` environment variable. |
+
+**Approval requests.** A run result may list `approval_requests`: `{kind, draft, summary}`, at most 3 a
+run, filed only when the run's work counted. `draft` is a file in the run folder. An email draft is `To:`
+and `Subject:` lines, a blank line, then the body; a post draft is the post text (at most 280 characters).
+The draft is copied to `state/drafts/<request id>/` and hashed. The chat post shows the draft verbatim with
+its hash; the agent's `summary` is shown only as a label. An owner answers with `approve <id>` or
+`deny <id>` in chat, or `ach approve <id>` / `ach deny <id>`. Approving performs the action once; a draft
+that changed since the request is refused. `ach gate push --repo <path>` passes only when the newest checker
+verdict on that repository's current tree is `pass`.
 
 ## 6. Homes, skills index and scheduler file
 
