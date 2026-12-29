@@ -2,14 +2,16 @@
 
 from __future__ import annotations
 
+import os
+
 from harness import records
-from harness.board import reach
+from harness.board import reach, running
 from harness.board import tasks as board
 from harness.company.check import JOB_FAILURE_KIND
 from harness.company.table import NAME_RE, Company
 
 HANDOFF_CHECK = "handoff-done"
-RUNNING = ("taken", "reviewing")  # a run holds the task: wait for it to end
+RUNNING = ("taken", "reviewing")  # a run holds the task: only an owner may stop it
 REOPENABLE = ("needs_person", "set_aside", "stopped")
 COUNTERS_RESET = {"fail_count": 0, "same_output_count": 0, "last_output_hash": "", "review_round": 0}
 
@@ -120,11 +122,29 @@ def stop(conn, company: Company, task_id: str, *, who: str, reason: str = "") ->
     task = board.get(conn, task_id)
     reach.require_direct(company, who, task, "stop")
     if task["state"] in RUNNING:
-        raise board.TaskError(f"task {task_id} is {task['state']}: stop it after its run ends")
+        return stop_running(conn, company, task, who=who, reason=reason)
     if task["state"] in board.CLOSED_STATES:
         raise board.TaskError(f"task {task_id} is already {task['state']}")
     return board.set_state(conn, company.root, task_id, "stopped", reason or f"stopped by {who}", who=who,
                            expected=(task["state"],))
+
+
+def stop_running(conn, company: Company, task: dict, *, who: str, reason: str = "") -> dict:
+    """An owner stops a task a run holds (Round 3, item 1): the task is set aside for a person first, so the
+    run's own end changes nothing; then the run's process group is ended, and an end record says who stopped
+    it. Leads and agents are refused, and so is any command inside an agent run."""
+    if os.environ.get("ACH_RUN_ID"):
+        raise reach.ReachError("stopping a running task is refused inside an agent run")
+    if not reach.is_owner(company, who):
+        raise reach.ReachError(f"only an owner may stop a task while a run holds it, not {who}")
+    holder = running.read(company.root, task["id"])
+    why = reason or f"stopped by {who} while running: a person decides what next"
+    task = board.set_state(conn, company.root, task["id"], "set_aside", why, who=who, expected=(task["state"],))
+    how = running.end_group(holder["pid"]) if holder else "no process found"
+    records.write(company.root, "run_end", who=who, what=f"run stopped by {who}: {how}", task_id=task["id"],
+                  run_id=str(holder.get("run_id", "")), ended="stopped by owner",
+                  detail={"stopped_by": who, "how": how, "agent": holder.get("agent", "")})
+    return task
 
 
 MAX_CHAIN = 3  # a task filed by a run, filed by a run, ... stops here

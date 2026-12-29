@@ -122,6 +122,20 @@ class TestCatalogs(unittest.TestCase):
         repo = self.make_repo("| 1 | a bug | none |")
         self.assertEqual(len(catalogs.bug_catalog_check(repo)), 1)
 
+    def test_vendored_bytecode_is_not_a_vendored_file(self):
+        repo = Path(tempfile.mkdtemp())
+        (repo / "harness").mkdir()
+        (repo / "docs").mkdir()
+        (repo / "NOTICE").write_text("notice\n")
+        cache = repo / "vendor" / "sdd-harness" / "__pycache__"
+        cache.mkdir(parents=True)
+        (cache.parent / "a.py").write_text("# Adapted from sdd-harness: a.sh\n")
+        (cache / "a.cpython-313.pyc").write_bytes(b"\x00bytecode")
+        (repo / "docs" / "SOURCES.md").write_text("| 1 | `vendor/sdd-harness/a.py` | a.sh | x |\n")
+        self.assertEqual(catalogs.sources_check(repo), [])
+        (cache.parent / "b.py").write_text("print(1)\n")
+        self.assertEqual(len(catalogs.sources_check(repo)), 2)  # not listed, and no source line
+
 
 class TestCommandLine(unittest.TestCase):
     def test_unknown_command_exits_2(self):

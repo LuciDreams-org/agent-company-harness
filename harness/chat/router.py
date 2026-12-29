@@ -69,6 +69,9 @@ def _answer(company: Company, who: str, approve: bool, approval_id: str) -> Repl
                   task_id=done["task_id"], ended=done["state"])
     if done["state"] == "refused":
         return Reply(False, f"Approved {approval_id}, but it was not performed: {done['refusal']}")
+    if approve and done["state"] == "approved":  # the program proved nothing left; the approval stands
+        return Reply(False, f"Approved {approval_id}, but nothing was sent ({done['refusal']}). It stays approved: "
+                            f"an owner runs `ach approve perform {approval_id}` to try again.")
     return Reply(True, f"Request {approval_id} {done['state']}.")
 
 

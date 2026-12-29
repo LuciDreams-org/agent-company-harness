@@ -20,6 +20,15 @@ written with one append call, so runs in parallel never mix lines. Lines are nev
 | 9 | `duration_s` | Seconds, for runs and checks. |
 | 10 | `detail` | Extra fields, for example the tree hash in a checker verdict. |
 
+Details of the memory and skill loop records:
+
+| # | Kind | `detail` |
+|---|---|---|
+| 1 | `note` | `layer`: `log`, `short`, `shared`, `skill`, `conduct` (a new note in that file, with `target`, `id`, `source`, and `agent` for agent files), `rejection` (a checker reason, the signal of the nightly skill run), `correction` (an owner correction, with `skill`), `deleted`, `promote` (the weekly run, with its `lines`), `runner` (a runner problem). |
+| 2 | `skill_use` | `skill`: a skill the run read (a file in its folder) or called by name. |
+| 3 | `skill_update` | From the skill writer: `skill`, `file`, `backup` (the backup id that undoes it). From the same-night check: `update`, `skill`, `check` (`pass` or `fail`), `day`; `ended` is the check result. |
+| 4 | `tool_failure` | `tool`, `input`, `error` of one failed call. The runner also adds it to `memory/tool-failures.jsonl`. |
+
 Example line (one line in the file):
 
 ```json

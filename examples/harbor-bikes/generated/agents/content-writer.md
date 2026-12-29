@@ -95,7 +95,7 @@ Write `result.json` in your working folder:
 
 Your company folder is `${COMPANY}`. Where a skill or fact file says `<company folder>`, it means that folder; other paths in skill and fact files are relative to it too. Your working folder is the empty run folder you start in: write your outputs there.
 
-Open a skill file only when the task needs it. These are your only skills.
+Open a skill file only when the task needs it. These are your only skills. When you open one, also read the NOTES.md and EXAMPLES.md next to it, if they exist.
 
 | # | Skill | File | Use it when |
 |---|---|---|---|

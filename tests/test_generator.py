@@ -10,7 +10,7 @@ from tests.support import CompanyTest, done_step
 
 # `/${COMPANY}` becomes `//<absolute folder>`, the form Claude Code needs for an absolute path. Each part after
 # it is a plain name or a `*` pattern: no `.` or `..` part and no empty part, or the rule would not match.
-DENY_RE = re.compile(r"^(Read|Edit)\(/\$\{COMPANY\}(/(?!\.\.?(/|\)))[A-Za-z0-9_.*-]+)+\)$")
+DENY_RE = re.compile(r"^(Read|Edit)\(/\$\{(COMPANY|RUNS)\}(/(?!\.\.?(/|\)))[A-Za-z0-9_.*-]+)+\)$")
 
 
 class GeneratorTest(CompanyTest):
@@ -139,9 +139,30 @@ class TestBlockRules(GeneratorTest):
     def test_only_read_and_edit_deny_entries(self):
         for name in load(self.company).agents:
             settings = json.loads(self.file(f"{name}/settings.json"))
-            self.assertEqual(set(settings), {"permissions"})
+            self.assertEqual(set(settings), {"permissions", "hooks"})
+            self.assertEqual(set(settings["permissions"]), {"deny"})
             for entry in settings["permissions"]["deny"]:
                 self.assertRegex(entry, DENY_RE)
+
+    def test_warning_hook_in_every_run(self):
+        for name in load(self.company).agents:
+            hooks = json.loads(self.file(f"{name}/settings.json"))["hooks"]
+            self.assertEqual(list(hooks), ["PreToolUse"])
+            command = hooks["PreToolUse"][0]["hooks"][0]["command"]
+            self.assertIn("${HARNESS}/vendor/sdd-harness/tool_failures.py", command)
+            self.assertIn("${COMPANY}/memory/tool-failures.jsonl", command)
+
+    def test_checker_run_folders_blocked_for_every_other_agent(self):
+        entry = "Read(/${RUNS}/checker-*/**)"
+        for name in load(self.company).agents:
+            deny = json.loads(self.file(f"{name}/settings.json"))["permissions"]["deny"]
+            self.assertEqual(entry in deny, name != "checker", name)
+
+    def test_memory_and_model_calls_guarded(self):
+        deny = json.loads(self.file("social/settings.json"))["permissions"]["deny"]
+        self.assertIn("Edit(/${COMPANY}/memory/**)", deny)
+        self.assertIn("Read(/${COMPANY}/state/model-calls/**)", deny)
+        self.assertIn("Read(/${COMPANY}/memory/conduct/**)", deny)
 
     def test_other_skills_blocked_own_skills_open(self):
         deny = json.loads(self.file("social/settings.json"))["permissions"]["deny"]
@@ -161,6 +182,9 @@ class TestBlockRules(GeneratorTest):
         runs = load(self.company).runs_dir.relative_to(self.company).as_posix()  # state/runs
         for name in load(self.company).agents:
             for entry in json.loads(self.file(f"{name}/settings.json"))["permissions"]["deny"]:
+                if "/${RUNS}/" in entry:  # only checker-<run id> folders, never a plain run folder
+                    self.assertTrue(entry.endswith("/${RUNS}/checker-*/**)"), entry)
+                    continue
                 pattern = entry.split("/${COMPANY}/", 1)[1].rstrip(")")
                 covers = pattern == "**" or runs == pattern or (pattern.endswith("/**") and
                                                                  f"{runs}/".startswith(pattern[:-2]))

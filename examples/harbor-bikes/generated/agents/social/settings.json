@@ -17,6 +17,14 @@
       "Edit(/${COMPANY}/state/skill-backups/**)",
       "Read(/${COMPANY}/state/drafts/**)",
       "Edit(/${COMPANY}/state/drafts/**)",
+      "Read(/${COMPANY}/state/model-calls/**)",
+      "Edit(/${COMPANY}/state/model-calls/**)",
+      "Read(/${COMPANY}/state/skill-loop/**)",
+      "Edit(/${COMPANY}/state/skill-loop/**)",
+      "Read(/${COMPANY}/state/reports/**)",
+      "Edit(/${COMPANY}/state/reports/**)",
+      "Read(/${COMPANY}/state/fake-model/**)",
+      "Edit(/${COMPANY}/state/fake-model/**)",
       "Read(/${COMPANY}/skills/review-checklist/**)",
       "Edit(/${COMPANY}/skills/review-checklist/**)",
       "Read(/${COMPANY}/skills/copy-editing/**)",
@@ -88,7 +96,23 @@
       "Edit(/${COMPANY}/harness/**)",
       "Edit(/${COMPANY}/facts/**)",
       "Edit(/${COMPANY}/adapters/**)",
-      "Edit(/${COMPANY}/skills/**)"
+      "Edit(/${COMPANY}/skills/**)",
+      "Edit(/${COMPANY}/memory/**)",
+      "Read(/${RUNS}/checker-*/**)",
+      "Edit(/${RUNS}/checker-*/**)"
+    ]
+  },
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": ".*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"${HARNESS}/vendor/sdd-harness/tool_failures.py\" \"${COMPANY}/memory/tool-failures.jsonl\""
+          }
+        ]
+      }
     ]
   }
 }

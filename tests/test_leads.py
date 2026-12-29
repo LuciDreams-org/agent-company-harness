@@ -2,11 +2,15 @@
 question goes to needs_person and a lead or owner message reopens it."""
 
 import json
+import os
+import time
 import unittest
 
-from harness.board import db
+from harness import records
+from harness.board import db, running
 from harness.board import tasks as board
-from tests.support import CompanyTest
+from harness.runner import tick
+from tests.support import CompanyTest, done_step
 
 
 class LeadsTest(CompanyTest):
@@ -80,13 +84,73 @@ class TestReach(LeadsTest):
             self.assertEqual(proc.returncode, 1, who)
             self.assertIn("unknown identity", proc.stderr, who)
 
-    def test_running_task_cannot_be_moved_or_stopped(self):
+    def test_running_task_cannot_be_moved_and_only_an_owner_stops_it(self):
         task_id = self.add()
         self.set_state(task_id, "taken")
-        for args in (("move", task_id, "--priority", "1"), ("stop", task_id)):
-            proc = self.ach("task", *args, "--as", "owner:tom", check=False)
-            self.assertEqual(proc.returncode, 1, args)
+        self.assertEqual(self.ach("task", "move", task_id, "--priority", "1", "--as", "owner:tom",
+                                  check=False).returncode, 1)
+        for who in ("lead:finance", "agent:finance"):
+            self.assertEqual(self.ach("task", "stop", task_id, "--as", who, check=False).returncode, 1, who)
         self.assertEqual(self.task(task_id)["state"], "taken")
+        self.ach("task", "stop", task_id, "--as", "owner:tom")  # no process left: the task is still set aside
+        self.assertEqual(self.task(task_id)["state"], "set_aside")
+
+
+class TestOwnerStop(LeadsTest):
+    """Round 3, item 1: an owner stops a task a run holds; the run's processes end; a person decides next."""
+
+    def wait_for(self, check, seconds=15.0):
+        deadline = time.monotonic() + seconds
+        while time.monotonic() < deadline:
+            if check():
+                return True
+            time.sleep(0.1)
+        return False
+
+    def test_owner_stops_a_sleeping_run(self):
+        self.plan({"monthly numbers": [{**done_step(), "sleep": 60}]})
+        task_id = self.add()
+        tick.tick(self.company)  # starts the run as its own process and returns
+        mark = running.path(self.company, task_id)
+        self.assertTrue(self.wait_for(mark.is_file), "the run never marked its process")
+        pid = running.read(self.company, task_id)["pid"]
+        refused = self.ach("task", "stop", task_id, "--as", "lead:finance", check=False)
+        self.assertEqual(refused.returncode, 1)
+        self.assertIn("only an owner", refused.stderr)
+        started = time.monotonic()
+        self.ach("task", "stop", task_id, "--as", "owner:tom", "--reason", "wrong month")
+        self.assertLess(time.monotonic() - started, 10)
+        self.assertTrue(self.wait_for(lambda: not _alive(pid)), "the agent process is still running")
+        self.assertTrue(self.wait_for(lambda: not mark.exists()), "the runner never finished")
+        task = self.task(task_id)
+        self.assertEqual((task["state"], task["state_reason"]), ("set_aside", "wrong month"))
+        ends = [r for r in records.read(self.company, task_id=task_id, kind="run_end")
+                if r["ended"] == "stopped by owner"]
+        self.assertEqual(len(ends), 1)
+        self.assertEqual(ends[0]["detail"]["stopped_by"], "owner:tom")
+        self.assertFalse((self.company / "out.md").exists())
+
+    def test_stop_is_refused_inside_an_agent_run(self):
+        task_id = self.add()
+        self.set_state(task_id, "taken")
+        os.environ["ACH_RUN_ID"] = "r-inside"
+        try:
+            self.assertEqual(self.ach("task", "stop", task_id, "--as", "owner:tom", check=False).returncode, 1)
+        finally:
+            del os.environ["ACH_RUN_ID"]
+        self.assertEqual(self.task(task_id)["state"], "taken")
+
+
+def _alive(pid):
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    try:  # a finished child of a dead parent may linger as a zombie until it is reaped
+        with open(f"/proc/{pid}/stat", encoding="utf-8") as stat:
+            return stat.read().split(")")[-1].split()[0] != "Z"
+    except OSError:
+        return False
 
 
 class TestDone(LeadsTest):

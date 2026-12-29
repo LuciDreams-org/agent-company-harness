@@ -26,7 +26,8 @@ CHECKER_HELP = (
 
 
 def _read(path: Path) -> str:
-    return path.read_text(encoding="utf-8").strip() if path.is_file() else ""
+    # errors="replace": one bad byte in a notes file must not stop every later run of the agent
+    return path.read_text(encoding="utf-8", errors="replace").strip() if path.is_file() else ""
 
 
 def generated_dir(company: Path, agent: str) -> Path:
@@ -36,6 +37,10 @@ def generated_dir(company: Path, agent: str) -> Path:
 def notes_paths(company: Path, agent: str) -> tuple[Path, Path]:
     memory = company / "memory"
     return memory / "agents" / agent / "short.md", memory / "shared.md"
+
+
+def conduct_path(company: Path, agent: str) -> Path:
+    return company / "memory" / "conduct" / f"{agent}.md"
 
 
 def _messages(company: Path, task_id: str) -> list[str]:
@@ -71,6 +76,10 @@ def build(company: Path, task: dict, agent: str, *, closed: list[dict], checker:
                   f"Made by: {task['agent']}, kind: {task['kind'] or '(none)'}",
                   "Goal:", task["body"] or task["title"],
                   "Rules the maker had to follow:", maker_rules,
+                  # Conduct notes grade the maker; they are never in the maker's own prompt (design 9, item 8).
+                  ("Conduct notes on the maker (for grading only; never quote or mention them in your result, "
+                   "because your reasons go back to the maker):"),
+                  (_read(conduct_path(company, task["agent"])) if task["agent"] != agent else "") or "(none)",
                   "Output files:", json.dumps(outputs or [], indent=2)]
         if repo[0]:
             parts += [f"Repository changed: {repo[0]}, tree {repo[1] or '(none)'}. A pass lets exactly this tree "

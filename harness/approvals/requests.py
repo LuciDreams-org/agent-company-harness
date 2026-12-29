@@ -40,8 +40,9 @@ class ApprovalError(ValueError):
 
 
 class NotSent(Exception):
-    """Raised by a kind program or its adapter when it can prove nothing left. Any other failure inside the
-    program leaves the outcome unknown."""
+    """Raised by a kind program or its adapter when it can prove nothing left. The request goes back to
+    `approved` and an owner may perform it again. Any other failure inside the program leaves the outcome
+    unknown."""
 
 
 def _now() -> str:
@@ -243,7 +244,7 @@ def perform(conn, company: Company, approval_id: str, *, who: str) -> dict:
     try:
         done = program(company, approval, data.decode("utf-8"))
     except NotSent as exc:
-        return _refuse(conn, company, approval, exc)
+        return _not_sent(conn, company, approval, exc)
     except BaseException as exc:
         # The program failed or was interrupted after it started: it may or may not have sent. The request stays
         # `performing`, is listed as "outcome unknown", and is never performed again; an owner settles it with
@@ -253,11 +254,23 @@ def perform(conn, company: Company, approval_id: str, *, who: str) -> dict:
         if isinstance(exc, Exception):
             return get(conn, approval_id)
         raise
-    conn.execute("UPDATE approvals SET state = 'performed', performed_at = ? WHERE id = ? AND state = 'performing'",
+    conn.execute("UPDATE approvals SET state = 'performed', refusal = '', performed_at = ? WHERE id = ? "
+                 "AND state = 'performing'",
                  (_now(), approval_id))
     records.write(company.root, "approval", who="runner", what=f"performed: {done}", task_id=approval["task_id"],
                   ended="performed", detail={"approval_id": approval_id})
     return get(conn, approval_id)
+
+
+def _not_sent(conn, company: Company, approval: dict, exc: NotSent) -> dict:
+    """The program proved nothing left (Round 3, item 2): the owner's approval stands. The request goes back to
+    `approved`, not performed; an owner may run `ach approve perform <id>` again. Nothing retries by itself."""
+    reason = f"not sent: {exc}"[:500]
+    conn.execute("UPDATE approvals SET state = 'approved', refusal = ? WHERE id = ? AND state = 'performing'",
+                 (reason, approval["id"]))
+    records.write(company.root, "approval", who="runner", what=f"{reason}; still approved, perform again to retry"[:300],
+                  task_id=approval["task_id"], ended="approved", detail={"approval_id": approval["id"]})
+    return get(conn, approval["id"])
 
 
 def _refuse(conn, company: Company, approval: dict, exc: BaseException) -> dict:

@@ -19,13 +19,15 @@ from pathlib import Path
 
 from harness import proofs, records
 from harness.approvals import requests, tiers
-from harness.board import actions, db
+from harness.board import actions, db, running
 from harness.board import tasks as board
 from harness.company.table import Company, CompanyError, load
 from harness.generator import build
 from harness.generator.build import PLACEHOLDER
+from harness.memory import failures, notes
 from harness.runner import prompt as prompts
 from harness.runner import review, transcript
+from harness.skills import usage
 
 CHECKER = "checker"
 SET_ASIDE_AFTER = 2  # fails, or repeats of the same output (design section 3, item 8)
@@ -114,13 +116,16 @@ def prepare_run_dir(company: Company, agent: str, run_id: str, prompt_text: str)
     drift = build.drift(company)
     if drift:
         raise CompanyError(f"generated files are out of date ({drift[0]}); run `ach gen`")
-    run_dir = company.runs_dir / run_id
+    # Checker folders get a name prefix that every other agent's deny list blocks (conduct notes).
+    run_dir = company.runs_dir / (f"{build.CHECKER_RUN_PREFIX}{run_id}" if agent == CHECKER else run_id)
     run_dir.mkdir(parents=True, exist_ok=False)
     claude_dir = run_dir / ".claude"
     (claude_dir / "agents").mkdir(parents=True)
 
     def fill(source: Path) -> str:
-        return source.read_text(encoding="utf-8").replace(PLACEHOLDER, str(company.root))
+        text = source.read_text(encoding="utf-8").replace(PLACEHOLDER, str(company.root))
+        text = text.replace(build.RUNS_PLACEHOLDER, str(company.runs_dir.resolve()))
+        return text.replace(failures.HARNESS_PLACEHOLDER, str(failures.HARNESS_ROOT))
 
     for source in [agent_file, *sorted((gen / "helpers").glob("*.md"))]:
         (claude_dir / "agents" / source.name).write_text(fill(source), encoding="utf-8")
@@ -151,6 +156,7 @@ def execute(company: Company, agent: str, run_dir: Path, task_id: str, run_id: s
         except OSError as exc:
             err.write(f"agent command cannot start: {exc}\n".encode())
             return 127, time.monotonic() - started
+        running.mark(company.root, task_id, pid=proc.pid, run_id=run_id, agent=agent)  # an owner may stop it
         try:
             code = proc.wait(timeout=company.run_timeout_s)
         except subprocess.TimeoutExpired:
@@ -161,6 +167,8 @@ def execute(company: Company, agent: str, run_dir: Path, task_id: str, run_id: s
             proc.wait()
             err.write(f"run stopped after {company.run_timeout_s} s\n".encode())
             code = TIMEOUT_EXIT
+        finally:
+            running.clear(company.root, task_id, run_id)
     return code, time.monotonic() - started
 
 
@@ -168,10 +176,14 @@ def _record_messages_and_notes(company: Company, task: dict, agent: str, run_id:
     message = result.get("message")
     if isinstance(message, str) and message.strip():
         records.write(company.root, "message", who=agent, what=message.strip(), task_id=task["id"], run_id=run_id)
-    notes = [n for n in result.get("notes", []) if isinstance(n, str) and n.strip()][:MAX_NOTES]
-    for note in notes:
-        records.write(company.root, "note", who=agent, what=note.strip()[:300], task_id=task["id"], run_id=run_id,
-                      detail={"agent": agent, "layer": "log"})
+    lines = [n for n in result.get("notes", []) if isinstance(n, str) and notes.clean_line(n, 300)][:MAX_NOTES]
+    try:
+        for line in lines:  # the warm tier: the agent's notes log (design section 8, table 9, row 1)
+            notes.add(company, f"log:{agent}", line, source=f"run {task['id']}", who=agent, task_id=task["id"],
+                      run_id=run_id)
+    except Exception as exc:  # noqa: BLE001 (a broken notes file must not throw away the finished work)
+        records.write(company.root, "message", who="runner", task_id=task["id"], run_id=run_id,
+                      what=f"run notes not saved: {type(exc).__name__}: {exc}"[:300])
 
 
 def _move(conn, company: Company, task: dict, state: str, reason: str, run_id: str) -> tuple[str, str]:
@@ -300,6 +312,7 @@ def _run(conn, company: Company, task: dict, checker: bool) -> RunOutcome:
     for failed in facts.failed_calls:
         records.write(company.root, "tool_failure", who=agent, what=f"{failed['tool']} failed: {failed['error']}",
                       task_id=task["id"], run_id=run_id, detail=failed)
+    _remember_run(company, agent, task["id"], run_id, facts)
     task = board.get(conn, task["id"])
     try:
         if checker:
@@ -324,6 +337,17 @@ def _run(conn, company: Company, task: dict, checker: bool) -> RunOutcome:
     if not checker and exit_code == 0 and state in counted and isinstance(wanted, list) and wanted:
         _file_approvals(conn, company, task, agent, run_dir, wanted)
     return RunOutcome(task["id"], run_id, exit_code, duration, state, reason, result)
+
+
+def _remember_run(company: Company, agent: str, task_id: str, run_id: str, facts: transcript.TranscriptFacts) -> None:
+    """The failed-call ledger (for the warning hook) and the skill usage records. A failure here is noted on
+    the task and does not change how the run is judged."""
+    try:
+        failures.record(company, facts.failed_calls)
+        usage.record(company, agent, task_id, run_id, facts.read_paths, facts.skills_called)
+    except Exception as exc:  # noqa: BLE001 (memory upkeep must not decide a run's outcome; a person reads the note)
+        records.write(company.root, "message", who="runner", task_id=task_id, run_id=run_id,
+                      what=f"run memory not saved: {type(exc).__name__}: {exc}"[:300])
 
 
 def _file_approvals(conn, company: Company, task: dict, agent: str, run_dir: Path, wanted: list) -> None:

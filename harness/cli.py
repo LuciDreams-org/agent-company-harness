@@ -14,7 +14,8 @@ from pathlib import Path
 # Part modules that provide commands. A module is added here when its part is built.
 COMMAND_MODULES: list[str] = ["harness.board.cli", "harness.runner.cli", "harness.company.cli",
                                "harness.generator.cli", "harness.roles.cli", "harness.jobs.cli",
-                               "harness.chat.cli", "harness.sitecheck.cli", "harness.approvals.cli"]
+                               "harness.chat.cli", "harness.sitecheck.cli", "harness.approvals.cli",
+                               "harness.memory.cli", "harness.skills.cli"]
 
 
 class UsageError(ValueError):
@@ -63,6 +64,6 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     try:
         return int(args.func(args) or 0)
-    except ValueError as exc:  # every harness error class is a ValueError subclass
+    except (ValueError, OverflowError) as exc:  # every harness error class is a ValueError subclass; OverflowError: a day count too big for a date
         print(f"ach: {exc}", file=sys.stderr)
         return 1

@@ -12,6 +12,7 @@ A step may hold:
     raw_result  text written as result.json as is (for broken results)
     tools     tool names to report as used in the transcript
     fail_tool a tool name to report as a failed call
+    reads     file paths relative to the company folder, reported as Read calls (skill usage)
     links     {relative path: target} symbolic links made in the run folder
     sleep     seconds to wait before writing the result (for the run time limit)
     board_state  a state the task is moved to during the run, as if by a person
@@ -60,6 +61,9 @@ def main() -> int:
     for number, tool in enumerate(step.get("tools", []), start=1):
         _transcript_line({"type": "assistant", "message": {"content": [
             {"type": "tool_use", "id": f"u{number}", "name": tool, "input": {}}]}})
+    for number, rel in enumerate(step.get("reads", []), start=1):
+        _transcript_line({"type": "assistant", "message": {"content": [
+            {"type": "tool_use", "id": f"r{number}", "name": "Read", "input": {"file_path": str(company / rel)}}]}})
     if step.get("fail_tool"):
         _transcript_line({"type": "assistant", "message": {"content": [
             {"type": "tool_use", "id": "uf", "name": step["fail_tool"], "input": {"command": "false"}}]}})

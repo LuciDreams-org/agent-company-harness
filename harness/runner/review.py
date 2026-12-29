@@ -12,8 +12,26 @@ from pathlib import Path
 from harness import records
 from harness.board import tasks as board
 from harness.company.table import Company
+from harness.memory import notes
 
 MAX_REVIEW_ROUNDS = 3
+MAX_SHORT_NOTES_PER_REVIEW = 3  # one review cannot fill the agent's hot tier
+
+
+def _collect(company: Company, task: dict, run_id: str, reasons: list[str]) -> None:
+    """Collect (design section 8, item 1): each reason into the maker's notes log, and the first 3 into its
+    short notes straight away. A broken notes file is noted on the task; the verdict stands."""
+    kept = [r for r in reasons if notes.clean_line(r, notes.MAX_NOTE_CHARS)]
+    source = f"checker rejection {task['id']}"  # the task id lets promote tell one review from two
+    for target, chosen, record in ((f"log:{task['agent']}", kept, False),
+                                   (f"short:{task['agent']}", kept[:MAX_SHORT_NOTES_PER_REVIEW], True)):
+        try:  # each file on its own: a broken short notes file still leaves the log complete
+            for reason in chosen:
+                notes.add(company, target, reason, source=source, who="checker", task_id=task["id"], run_id=run_id,
+                          record=record)
+        except Exception as exc:  # noqa: BLE001 (notes upkeep must not undo the checker's verdict)
+            records.write(company.root, "message", who="runner", task_id=task["id"], run_id=run_id,
+                          what=f"rejection notes not saved to {target}: {type(exc).__name__}: {exc}"[:300])
 
 
 def tree_hash(repo: str) -> str:
@@ -74,6 +92,7 @@ def finish_checker(conn, company: Company, task: dict, run_id: str, run_dir: Pat
                       run_id=run_id)
         records.write(company.root, "note", who="checker", what=reason[:300], task_id=task["id"], run_id=run_id,
                       detail={"agent": task["agent"], "layer": "rejection"})
+    _collect(company, task, run_id, reasons)
     if round_number >= MAX_REVIEW_ROUNDS:
         moved = _move(conn, company, task, "needs_person", f"rejected {round_number} times: a person decides",
                       run_id)

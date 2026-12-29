@@ -286,15 +286,21 @@ class TestAnswers(ApprovalTest):
         self.assertEqual(done["state"], "performing")
         self.assertIn("outcome unknown", self.ach("approve", "list").stdout)
 
-    def test_a_program_that_proves_nothing_left_is_refused(self):
+    def test_a_program_that_proves_nothing_left_keeps_the_approval_for_an_owner_retry(self):
         company = load(self.company)
         conn = db.connect(self.company)
         try:
             with mock.patch("harness.testing.fakes.OutboxSender.send", side_effect=requests.NotSent("mail server down")):
                 done = requests.decide(conn, company, self.approval_id, who="owner:maya", approve=True)
+            self.assertEqual((done["state"], done["refusal"]), ("approved", "not sent: mail server down"))
+            self.assertEqual(self.outbox(), ["chat.jsonl"])  # nothing retried by itself
+            with self.assertRaises(requests.ApprovalError):
+                requests.perform(conn, company, self.approval_id, who="lead:marketing")
+            again = requests.perform(conn, company, self.approval_id, who="owner:tom")
         finally:
             conn.close()
-        self.assertEqual(done["state"], "refused")
+        self.assertEqual((again["state"], again["refusal"]), ("performed", ""))
+        self.assertEqual(len([n for n in self.outbox() if n.endswith(".eml")]), 1)
 
     def test_a_kind_blocked_after_the_request_is_not_performed(self):
         table = self.company / "company.toml"

@@ -1,7 +1,7 @@
 """`bin/ach-install <folder> [--into]`: copy the harness into a company folder. Copy only.
 
 It writes only inside the target folder: `<folder>/harness/harness/` (the code), `<folder>/harness/bin/`,
-`<folder>/harness/VERSION`, `<folder>/harness/MANIFEST.json`, and each company file from `examples/blank/`
+`<folder>/harness/vendor/` (files adapted from the SDD harness), `<folder>/harness/VERSION`, `<folder>/harness/MANIFEST.json`, and each company file from `examples/blank/`
 that is missing. It never overwrites a company file and never touches the machine (no shell profile, no
 scheduler entry, no file in the home folder, no global setting).
 """
@@ -14,7 +14,7 @@ import shutil
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
-CODE_DIRS = ("harness", "bin")
+CODE_DIRS = ("harness", "bin", "vendor")
 SKIP_PARTS = {"__pycache__", ".pytest_cache"}
 SKIP_SUFFIXES = (".pyc", ".pyo")
 BLANK = REPO / "examples" / "blank"

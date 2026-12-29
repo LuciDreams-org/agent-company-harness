@@ -23,10 +23,14 @@ pattern are marked "own design".
 | 12 | `harness/chat` | Own design. A small router in front of an existing chat bridge. | - | One regular expression per command; the chat user maps to an owner or lead through the company table. |
 | 13 | `harness/sitecheck` | Desktop and phone screenshots of a changed page before it ships | The SDD harness dev workflow rule that web work gets screenshots at two widths | One command, run through a browser launcher named in an environment variable; fails with UNPROVEN without one. |
 | 14 | `harness/approvals` | Own design. The design's approval rules and tier table. | - | Drafts are copied and hashed at request time; the chat post is built by code from the draft; one compare-and-set per answer and per perform; the push gate compares the checker's tree hash. |
+| 15 | `harness/model` | A step that reads text with no tools, then a script acts on its answer | The SDD harness routines that run `claude -p` on a prompt file and parse the reply | One adapter call, `ask(company, prompt) -> text`. The default runs `claude -p --tools ""` with no MCP servers from an empty folder under `state/`, and refuses an answer whose run listed any tool. Tests use a fake with a queue of answers. |
+| 16 | `harness/memory` | Memory tiers (hot, warm, meta, cold) with size limits written in the files; a failed-call ledger with a warning before a repeat | The SDD harness memory folder, its housekeeping run and its tool-failure hooks | Per-agent notes log and short notes, shared notes, skill notes, conduct notes and an archive; one line per note with an id, so an owner can delete one; the weekly promote is one model call that only names ids, and the script copies the lines. The failed-call code is vendored (table below). |
+| 17 | `harness/skills` | One writer for skill files with a backup before every write; a nightly augment run; a weekly curator | The SDD harness `skill-write.sh`, its skill-augment agent and its skill-curator routine | Python instead of shell. Additions only, at most 150 characters with source and date, at most 3 skills a night; a second model call checks each addition the same night; drafts go to `_drafts/` and are on no agent's list. |
 
 ## Vendored files
 
-Files copied or adapted from the SDD harness, with permission. None yet.
+Files copied or adapted from the SDD harness, with permission.
 
 | # | Our path | Its path in the SDD harness | What changed |
 |---|---|---|---|
+| 1 | `vendor/sdd-harness/tool_failures.py` | `hooks/claude/tool-failure-capture.sh` and `hooks/claude/tool-failure-recall.sh` | One Python file instead of two shell hooks; the runner fills the ledger from the transcript instead of a PostToolUseFailure hook; the ledger path is an argument; the warning goes out as hook JSON; a lock file keeps parallel runs from losing updates; it warns after one failure. |

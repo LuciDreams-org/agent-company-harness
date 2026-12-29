@@ -53,8 +53,8 @@ def sources_check(root: Path) -> list[Finding]:
             findings.append(Finding("docs/SOURCES.md", 0, f"part not listed: harness/{part.name}"))
     vendor = root / "vendor" / "sdd-harness"
     for path in sorted(vendor.rglob("*")) if vendor.is_dir() else []:
-        if not path.is_file():
-            continue
+        if not path.is_file() or "__pycache__" in path.parts or path.suffix in (".pyc", ".pyo"):
+            continue  # bytecode Python writes when it loads a vendored file is not a vendored file
         rel = path.relative_to(root).as_posix()
         if f"`{rel}`" not in text:
             findings.append(Finding("docs/SOURCES.md", 0, f"vendored file not listed: {rel}"))

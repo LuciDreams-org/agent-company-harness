@@ -2,6 +2,7 @@
 
     ACH_REAL_RUNS=1 python3 -m tests.real.probes 1   flags the runner passes to claude -p
     ACH_REAL_RUNS=1 python3 -m tests.real.probes 2   rules files above the run folder
+    ACH_REAL_RUNS=1 python3 -m tests.real.probes 3   the default model adapter runs with no tools
 
 Results are printed and saved under .tmp/real/; the verdict goes into the questions file by hand.
 """
@@ -93,9 +94,30 @@ def probe2() -> dict:
     return run(run_dir, prompt, "probe 2: rules files above the run folder")
 
 
+def probe3() -> dict:
+    """The default real model adapter, once, from an empty folder: its run must list no tools."""
+    from harness import model
+
+    base = ROOT / ".tmp" / "real" / f"probe3-{int(time.time())}"
+    base.mkdir(parents=True)
+    budget.spend("probe 3: model adapter has no tools")
+    started = time.monotonic()
+    error = ""
+    try:
+        answer = model.ClaudeModel().ask(base, 'Answer with this JSON object only: {"tools": [<the names of every '
+                                         'tool you can call right now>]}')
+    except model.ModelError as exc:
+        answer, error = "", str(exc)
+    folder = next((base / "state" / "model-calls").iterdir())
+    transcript = (folder / "transcript.jsonl").read_text(encoding="utf-8")
+    return {"seconds": round(time.monotonic() - started, 1), "init_tools": model.init_tools(transcript),
+            "answer": answer, "error": error, "command": model.COMMAND,
+            "folder_files": sorted(p.name for p in folder.iterdir())}
+
+
 if __name__ == "__main__":
     which = sys.argv[1] if len(sys.argv) > 1 else ""
-    probes = {"1": probe1, "2": probe2}
+    probes = {"1": probe1, "2": probe2, "3": probe3}
     if which not in probes:
-        sys.exit("usage: python3 -m tests.real.probes 1|2")
+        sys.exit("usage: python3 -m tests.real.probes 1|2|3")
     print(json.dumps(probes[which](), indent=2))

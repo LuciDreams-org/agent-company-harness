@@ -66,7 +66,7 @@ One block per connected service (an MCP server).
 |---|---|---|
 | 1 | `approvals.enabled` | Action kinds agents may request. Each needs its own tested program. A kind is requestable only when it is enabled, in tier 2 and has a program. |
 | 2 | `approvals.tiers` | Optional table `kind = tier` that changes the default tier list (`harness/approvals/tiers.py`). A kind blocked in the default list (tier 3: `money-out`, `delete-backup`) stays blocked; there is no bypass. |
-| 3 | `adapters.*` | `module:attribute` of each adapter: `chat` (`post(company_root, text)`), `sender` (`send(company_root, approval_id, to, subject, body)`), `poster` (`post(company_root, approval_id, text)` returning a post id, and `post_loads(post_id)`), `model`, and one program per enabled kind (`perform(company, approval, draft_text)`). |
+| 3 | `adapters.*` | `module:attribute` of each adapter: `chat` (`post(company_root, text)`), `sender` (`send(company_root, approval_id, to, subject, body)`), `poster` (`post(company_root, approval_id, text)` returning a post id, and `post_loads(post_id)`), `model` (`ask(company_root, prompt)` returning text; see section 7), and one program per enabled kind (`perform(company, approval, draft_text)`). |
 | 4 | `runner.agent_command` | The command that starts one run. Placeholders: `{agent}`, `{mcp_config}`, `{run_dir}`, `{prompt_file}`, `{company}`, `{python}`, `{harness}`. The prompt arrives on standard input. |
 | 5 | `runner.test_command` | The command the `dev-task` check runs. |
 | 6 | `site_check.desktop_width`, `site_check.phone_width` | Screenshot widths. The browser launcher comes from the `ACH_BROWSER` environment variable. |
@@ -97,7 +97,44 @@ A task for it is a hand-off: no agent runs it, and each runner tick checks the p
 `docs/BUILD-STATUS.md`. The task closes when that file starts with `STATUS: DONE` and has a line
 `- <task id>: tests passed` or `- <task id>: <what was built>, tests passed`, with no negation in it.
 
-## 7. Where runs happen
+## 7. Memory and the skill loop
+
+The harness writes these files. The company table needs no field for them; `skill_loop = false` in
+`[company]` turns off the nightly additions, the same-night check, the curator and the drafts.
+
+| # | File | What it holds | Written by |
+|---|---|---|---|
+| 1 | `memory/agents/<agent>/log.md` | Notes log (warm): up to 3 notes a run and every rejection reason | the runner |
+| 2 | `memory/agents/<agent>/short.md` | Short notes (hot, 50 lines), in every run of the agent | the runner (rejections), `ach notes promote`, `ach notes add` |
+| 3 | `memory/shared.md` | Shared notes (30 lines), in every run | `ach notes promote`, `ach notes add` |
+| 4 | `<skills>/<skill>/NOTES.md` | Skill notes (20 lines), read with the skill | the skill writer |
+| 5 | `memory/conduct/<agent>.md` | Conduct notes, in the checker's prompt for that agent's work only | `ach notes promote`, an owner |
+| 6 | `memory/archive.md` | Archive (cold) | `ach notes archive`, `ach notes delete` |
+| 7 | `memory/corrections.jsonl` | Owner corrections, the first signal of the nightly run | `ach notes correct` (owner only) |
+| 8 | `memory/tool-failures.jsonl` | Failed calls by call shape; the warning hook of every run reads it | the runner |
+| 9 | `<skills>/<skill>/SKILL.md` `## Lessons`, `EXAMPLES.md` | Nightly lessons (150 characters, source and date) and worked examples (400 characters) | the skill writer |
+| 10 | `<skills>/_drafts/<name>/SKILL.md` | New skill drafts, on no agent's list | the skill writer |
+| 11 | `state/skill-backups/` | A backup before every skill write; `ach skills backups`, `ach skills restore <id>` | the skill writer |
+| 12 | `state/skill-loop/<day>.json`, `<day>.seen.json` | The night's updates, the result of the same-night check, and the signals already handled (a rerun skips them) | `ach skills nightly`, `ach skills verify` |
+| 13 | `state/reports/curator-<day>.md` | The weekly curator sweep | `ach skills curate` |
+| 14 | `state/model-calls/<id>/` | Prompt and transcript of each model call with no tools | the `model` adapter |
+
+The `model` adapter has `ask(company_root, prompt) -> text`. Without one, the harness uses
+`harness.model:ClaudeModel`, which runs `claude -p --tools ""` with no MCP servers from an empty folder.
+
+Conduct notes come only from the checker's rejection notes or an owner's notes, never from an agent's own
+run notes. `ach skills nightly` with no `--date` handles yesterday and today (UTC).
+
+**Stopping a running task.** `ach task stop <id> --as owner:<name>` works while a run holds the task. The
+task is set aside for a person, the run's process group ends (SIGTERM, then SIGKILL after 5 seconds), and a
+`run_end` record with `ended` "stopped by owner" names who stopped it. Leads and agents are refused. While
+an agent runs, `state/work/running/<task id>.json` names its process.
+
+**A send that provably did not happen.** When a kind program raises `NotSent`, the request goes back to
+`approved` with the reason, and an owner may run `ach approve perform <id>` again. Nothing retries by
+itself. Any other failure inside the program leaves the outcome unknown.
+
+## 8. Where runs happen
 
 Claude Code loads every rules file (`CLAUDE.md`, `CLAUDE.local.md`, `.claude/CLAUDE.md`, `.claude/rules/`) in
 the folders above its working folder. A run folder inside a company project would load the owners' own
