@@ -69,6 +69,28 @@ class TestOtherLints(unittest.TestCase):
         (tmp / "b.txt").write_text("intro text here\nsomething else entirely\n")
         self.assertEqual(lints.overlap_lint(tmp, ref), [])
 
+    def test_probe_must_read_a_table(self):
+        found = lints.scan_migration("m.sql", "-- probe: SELECT 1\nCREATE TABLE t (id TEXT);\n")
+        self.assertEqual(len(found), 1)
+
+    def test_bad_byte_does_not_hide_a_file(self):
+        tmp = Path(tempfile.mkdtemp())
+        subprocess.run(["git", "init", "-q", str(tmp)], check=True)
+        (tmp / "notes.txt").write_bytes(b"\xff\xfe stray bytes\nwrite to someone@" + b"realcompany.co\n")
+        self.assertEqual(len(lints.privacy_lint(tmp)), 1)
+
+    def test_deleted_private_data_in_history_is_found(self):
+        tmp = Path(tempfile.mkdtemp())
+        git = ["git", "-C", str(tmp), "-c", "user.name=t", "-c", "user.email=t@example.com"]
+        subprocess.run(["git", "init", "-q", str(tmp)], check=True)
+        (tmp / "a.txt").write_text("contact: someone@" + "realcompany.co\n")
+        subprocess.run([*git, "add", "a.txt"], check=True)
+        subprocess.run([*git, "commit", "-q", "-m", "add"], check=True)
+        (tmp / "a.txt").write_text("clean now\n")
+        subprocess.run([*git, "commit", "-q", "-am", "clean"], check=True)
+        self.assertEqual(lints.privacy_lint(tmp), [])
+        self.assertEqual(len(lints.git_history_lint(tmp)), 1)
+
     def test_repository_is_clean(self):
         self.assertEqual(lints.privacy_lint(ROOT), [])
         self.assertEqual(lints.git_history_lint(ROOT), [])

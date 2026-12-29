@@ -1,0 +1,62 @@
+"""Building the prompt of one run, in a fixed order.
+
+Order (design section 8, item 3, and section 4): rules first (shared, lead, agent; hard rules first in
+each layer, as generated), then one line saying rules win over notes, then the agent's short notes, the
+shared notes, the last 3 closed tasks, the facts index, and the task with its messages.
+The checker's prompt holds the goal and the work, never the maker's summary or reasoning.
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+from harness import records
+
+RULES_WIN = "Rules come first. If a note below disagrees with a rule above, the rule wins."
+RESULT_HELP = (
+    "When you finish, write result.json in your working folder with: status (done, blocked or question), "
+    "summary, outputs (file paths), notes (at most 3 one-line lessons), message (for your lead, optional), "
+    "approval_requests (optional list of kind, draft, summary), new_tasks (optional list of agent, title, body)."
+)
+CHECKER_HELP = (
+    "Review the work against the goal. Write result.json with status done, verdict (pass or reject) and "
+    "reasons (a list of short, concrete reasons; required for reject)."
+)
+
+
+def _read(path: Path) -> str:
+    return path.read_text(encoding="utf-8").strip() if path.is_file() else ""
+
+
+def generated_dir(company: Path, agent: str) -> Path:
+    return company / "generated" / "agents" / agent
+
+
+def notes_paths(company: Path, agent: str) -> tuple[Path, Path]:
+    memory = company / "memory"
+    return memory / "agents" / agent / "short.md", memory / "shared.md"
+
+
+def _messages(company: Path, task_id: str) -> list[str]:
+    return [f"- {r['who']}: {r['what']}" for r in records.read(company, task_id=task_id, kind="message")]
+
+
+def build(company: Path, task: dict, agent: str, *, closed: list[dict], checker: bool = False,
+          outputs: list[str] | None = None) -> str:
+    gen = generated_dir(company, agent)
+    short_notes, shared_notes = notes_paths(company, agent)
+    parts = ["# Rules", _read(gen / "rules.md") or "(no rules)", RULES_WIN,
+             "# Your short notes", _read(short_notes) or "(none)",
+             "# Shared notes", _read(shared_notes) or "(none)",
+             "# Your last closed tasks"]
+    parts.append("\n".join(f"- {t['id']}: {t['title']} ({t['state_reason'] or 'done'})" for t in closed) or "(none)")
+    parts += ["# Facts index (open a fact file only when the task needs it)", _read(gen / "facts-index.md") or "(none)"]
+    if checker:
+        parts += ["# Work to review",
+                  f"Task {task['id']}: {task['title']}", "Goal:", task["body"] or task["title"],
+                  "Output files:", json.dumps(outputs or [], indent=2), CHECKER_HELP]
+    else:
+        parts += ["# Task", f"Task {task['id']}: {task['title']}", task["body"] or "",
+                  "# Messages on this task", "\n".join(_messages(company, task["id"])) or "(none)", RESULT_HELP]
+    return "\n\n".join(p for p in parts if p is not None) + "\n"

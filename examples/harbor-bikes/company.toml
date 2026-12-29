@@ -1,0 +1,163 @@
+# Harbor Bikes: a made-up chain of bike shops with an online store.
+# This is the company table: the single source for the generator, the block rules and the role file
+# headers. Format: docs/COMPANY-TABLE.md. Every name and address here is made up.
+
+[company]
+name = "Harbor Bikes"
+skills_dir = "skills"
+scheduler_file = "jobs.toml"
+crash_log = "state/crash.jsonl"
+runs_dir = "state/runs"
+auto_publish_kind = ""
+skill_loop = true
+stuck_after_hours = 6
+owners = [
+  { name = "maya", chat_users = ["maya"] },
+  { name = "tom", chat_users = ["tom"] },
+]
+
+[[lead]]
+name = "marketing"
+chat_users = ["maya"]
+
+[[lead]]
+name = "shopper-care"
+chat_users = ["tom"]
+
+[[lead]]
+name = "finance"
+chat_users = ["tom"]
+
+[[lead]]
+name = "engineering"
+chat_users = ["maya"]
+
+[[service]]
+name = "drive"
+mcp = { command = "drive-mcp", args = ["--folder", "drafts"] }
+read_tools = ["mcp__drive__list_files", "mcp__drive__read_file"]
+draft_tools = ["mcp__drive__create_draft"]
+write_tools = ["mcp__drive__update_file"]
+send_tools = ["mcp__drive__share_file"]
+
+[[service]]
+name = "email"
+mcp = { command = "email-mcp", args = [] }
+read_tools = ["mcp__email__search", "mcp__email__read_message"]
+draft_tools = ["mcp__email__create_draft"]
+write_tools = ["mcp__email__add_label"]
+send_tools = ["mcp__email__send_message"]
+
+[[service]]
+name = "browser"
+mcp = { type = "http", url = "http://127.0.0.1:9300/mcp" }
+read_tools = ["mcp__browser__open_page", "mcp__browser__screenshot"]
+
+[[agent]]
+name = "checker"
+lead = "owner-session"
+description = "Reviews anything that will be published or sent, against the goal and the rules."
+model = "sonnet"
+tools = []
+checks = ["json-valid"]
+default_check = "json-valid"
+needs_review = false
+kinds = [{ name = "review", publishes = false }]
+
+[[agent]]
+name = "content-writer"
+lead = "marketing"
+description = "Writes product guides and the weekly newsletter text."
+model = "sonnet"
+tools = []
+checks = ["file-nonempty", "command:checks/content-gate.sh"]
+default_check = "file-nonempty"
+needs_review = false
+kinds = [
+  { name = "product-guide", publishes = true },
+  { name = "newsletter", publishes = true },
+  { name = "research", publishes = false },
+]
+
+[[agent]]
+name = "social"
+lead = "marketing"
+description = "Drafts shop posts and replies for a person to approve."
+model = "sonnet"
+tools = []
+services = [{ name = "drive", mode = "read-only" }]
+checks = ["file-nonempty"]
+default_check = "file-nonempty"
+needs_review = true
+kinds = [{ name = "post", publishes = true }, { name = "reply", publishes = true }]
+
+[[agent]]
+name = "support-inbox"
+lead = "shopper-care"
+description = "Reads shopper email, drafts replies and tags issues."
+model = "sonnet"
+tools = []
+services = [{ name = "email", mode = "read-only" }]
+checks = ["file-nonempty"]
+default_check = "file-nonempty"
+needs_review = true
+kinds = [{ name = "reply-draft", publishes = true }, { name = "triage", publishes = false }]
+
+[[agent]]
+name = "finance"
+lead = "finance"
+description = "Reports on cash, margins and the month. Reads and reports only; makes no payments."
+model = "sonnet"
+tools = []
+checks = ["file-nonempty", "json-valid"]
+default_check = "file-nonempty"
+needs_review = false
+kinds = [{ name = "report", publishes = false }, { name = "job-failure", publishes = false }]
+
+[[agent]]
+name = "ops"
+lead = "engineering"
+description = "Keeps scheduled jobs, backups and internal tools healthy."
+model = "sonnet"
+tools = []
+checks = ["file-nonempty"]
+default_check = "file-nonempty"
+needs_review = false
+kinds = [{ name = "job-failure", publishes = false }, { name = "job-fix", publishes = false }]
+
+[[agent]]
+name = "developer"
+lead = "engineering"
+description = "Builds the online store site and scripts. May start helper subagents."
+model = "opus"
+tools = ["Agent"]
+services = [{ name = "browser", mode = "read-only" }]
+checks = ["dev-task", "file-nonempty"]
+default_check = "dev-task"
+needs_review = true
+kinds = [{ name = "site-change", publishes = true }, { name = "script", publishes = true }]
+helpers = [
+  { name = "code-explorer", description = "Reads code and answers where things are. Never edits.", tools = ["Read", "Glob", "Grep"], model = "haiku" },
+  { name = "tester", description = "Runs the test command and reports failures.", tools = ["Bash", "Read"], model = "haiku" },
+  { name = "diff-reviewer", description = "Reviews a diff for bugs. Never edits.", tools = ["Bash", "Read", "Grep"], model = "haiku" },
+  { name = "site-check-desktop", description = "Checks the changed page at desktop width.", tools = ["Bash", "Read"], model = "haiku" },
+  { name = "site-check-phone", description = "Checks the changed page at phone width.", tools = ["Bash", "Read"], model = "haiku" },
+]
+
+[approvals]
+enabled = ["email"]
+
+[adapters]
+chat = "harness.testing.fakes:FakeChat"
+sender = "harness.testing.fakes:OutboxSender"
+poster = "harness.testing.fakes:FakePoster"
+model = "harness.testing.fakes:FakeModel"
+email = "harness.approvals.kinds.email:perform"
+
+[runner]
+agent_command = ["claude", "-p", "--agent", "{agent}", "--mcp-config", "{mcp_config}", "--strict-mcp-config", "--output-format", "stream-json", "--verbose", "--permission-mode", "bypassPermissions"]
+test_command = ["sh", "tests/run.sh"]
+
+[site_check]
+desktop_width = 1280
+phone_width = 390

@@ -78,10 +78,8 @@ def repo_files(root: Path) -> list[Path]:
 def _text_lines(path: Path) -> list[str] | None:
     if path.suffix.lower() in BINARY_SUFFIXES:
         return None
-    try:
-        return path.read_text(encoding="utf-8").splitlines()
-    except UnicodeDecodeError:
-        return None
+    # Bad bytes are replaced, not skipped: one stray byte must not hide a whole file from the lints.
+    return path.read_text(encoding="utf-8", errors="replace").splitlines()
 
 
 def _email_ok(domain: str) -> bool:
@@ -159,8 +157,8 @@ def scan_migration(rel: str, text: str) -> list[Finding]:
     """Allow-list scan of one migration file, plus the block-list."""
     findings = scan_sql(rel, text)
     lines = text.splitlines()
-    if not lines or not lines[0].startswith("-- probe: SELECT "):
-        findings.append(Finding(rel, 1, "first line must be '-- probe: SELECT ...'"))
+    if not lines or not lines[0].startswith("-- probe: SELECT ") or " FROM " not in lines[0].upper():
+        findings.append(Finding(rel, 1, "first line must be '-- probe: SELECT <column> FROM <table> ...'"))
     code = "\n".join(line.split("--", 1)[0] for line in lines)
     for statement in code.split(";"):
         statement = " ".join(statement.split()).upper()
@@ -183,11 +181,12 @@ def sql_lint(root: Path) -> list[Finding]:
 
 
 def _git(root: Path, *args: str) -> str:
-    return subprocess.run(["git", *args], cwd=root, check=True, capture_output=True).stdout.decode("utf-8")
+    out = subprocess.run(["git", *args], cwd=root, check=True, capture_output=True).stdout
+    return out.decode("utf-8", errors="replace")
 
 
 def git_history_lint(root: Path) -> list[Finding]:
-    """Commit messages and author fields must hold no private data."""
+    """Commit messages, author fields and every line ever committed must hold no private data."""
     findings = []
     try:
         log = _git(root, "log", "--format=%H%x00%an <%ae>%x00%cn <%ce>%x00%B%x01")
@@ -203,6 +202,24 @@ def git_history_lint(root: Path) -> list[Finding]:
             for finding in scan_text_for_private_data(label, [who]):
                 findings.append(Finding(label, 0, f"author field: {finding.message}"))
         findings.extend(scan_text_for_private_data(label, message.splitlines()))
+    findings.extend(_history_content_lint(root))
+    return findings
+
+
+def _history_content_lint(root: Path) -> list[Finding]:
+    """Every line ever added in a commit: data deleted later still sits in history."""
+    try:
+        patch = _git(root, "log", "-p", "--all", "--no-color", "--format=commit %H", "--unified=0")
+    except subprocess.CalledProcessError:
+        return []
+    findings, commit, name = [], "", ""
+    for line in patch.splitlines():
+        if line.startswith("commit "):
+            commit = line[7:17]
+        elif line.startswith("+++ "):
+            name = line[6:] if line.startswith("+++ b/") else line[4:]
+        elif line.startswith("+"):
+            findings.extend(scan_text_for_private_data(f"commit {commit} {name}", [line[1:]]))
     return findings
 
 

@@ -1,0 +1,323 @@
+"""One agent run, from an empty folder, and what happens to the task after it.
+
+Flow: docs/BUILD-PLAN.md section 6. The runner, not the agent, writes the end record, runs the proof
+check and moves the task. Every state change names the state it expects, so a run that ends after a
+person moved or stopped the task changes nothing.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import shutil
+import signal
+import subprocess
+import sys
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from harness import proofs, records
+from harness.board import db
+from harness.board import tasks as board
+from harness.company.table import Company, load
+from harness.runner import prompt as prompts
+from harness.runner import review, transcript
+
+CHECKER = "checker"
+SET_ASIDE_AFTER = 2  # fails, or repeats of the same output (design section 3, item 8)
+RESULT_STATUSES = ("done", "blocked", "question")
+MAX_NOTES = 3
+TIMEOUT_EXIT = 124
+RUNNER_FILES = frozenset({"prompt.md", "result.json", "transcript.jsonl", "stderr.txt", "mcp.json",
+                          "prompt-seen.md"})
+
+
+class ResultError(ValueError):
+    """result.json is missing or does not fit the contract."""
+
+
+@dataclass
+class RunOutcome:
+    task_id: str
+    run_id: str
+    exit_code: int
+    duration_s: float
+    state: str
+    reason: str
+    result: dict = field(default_factory=dict)
+
+
+def _relative_path(value: object) -> bool:
+    if not isinstance(value, str) or not value.strip():
+        return False
+    path = Path(value)
+    return not path.is_absolute() and ".." not in path.parts
+
+
+def read_result(run_dir: Path, *, checker: bool) -> dict:
+    path = run_dir / "result.json"
+    if not path.is_file():
+        raise ResultError("no result.json")
+    try:
+        result = json.loads(path.read_text(encoding="utf-8"))
+    except ValueError as exc:
+        raise ResultError(f"result.json is not valid JSON: {exc}") from exc
+    if not isinstance(result, dict):
+        raise ResultError("result.json must be an object")
+    if result.get("status") not in RESULT_STATUSES:
+        raise ResultError(f"status must be one of {RESULT_STATUSES}")
+    for key in ("outputs", "notes", "approval_requests", "new_tasks"):
+        if key in result and not isinstance(result[key], list):
+            raise ResultError(f"{key} must be a list")
+    if not all(_relative_path(o) for o in result.get("outputs", [])):
+        raise ResultError("outputs must be paths inside the run folder")
+    if any(o.strip("./") in RUNNER_FILES or Path(o).parts[:1] == (".claude",) for o in result.get("outputs", [])):
+        raise ResultError("outputs may not name the runner's own files")
+    for key in ("repo", "summary", "message", "page", "post_id"):
+        if key in result and not isinstance(result[key], str):
+            raise ResultError(f"{key} must be text")
+    if checker and result["status"] == "done":
+        if result.get("verdict") not in ("pass", "reject"):
+            raise ResultError("checker result needs verdict pass or reject")
+        reasons = result.get("reasons", [])
+        if not isinstance(reasons, list) or (result["verdict"] == "reject" and not reasons):
+            raise ResultError("a reject needs reasons")
+    return result
+
+
+def outputs_hash(run_dir: Path, outputs: list[str]) -> str:
+    digest = hashlib.sha256()
+    root = run_dir.resolve()
+    for name in sorted(outputs):
+        path = (run_dir / name).resolve()
+        digest.update(name.encode("utf-8") + b"\0")
+        inside = path.is_relative_to(root) and path.is_file()
+        digest.update(path.read_bytes() if inside else b"<missing>")
+    return digest.hexdigest()
+
+
+def prepare_run_dir(company: Company, agent: str, run_id: str, prompt_text: str) -> Path:
+    """A fresh empty folder holding only what this run needs."""
+    run_dir = company.runs_dir / run_id
+    run_dir.mkdir(parents=True, exist_ok=False)
+    gen = prompts.generated_dir(company.root, agent)
+    claude_dir = run_dir / ".claude"
+    (claude_dir / "agents").mkdir(parents=True)
+    agent_file = company.root / "generated" / "agents" / f"{agent}.md"
+    if agent_file.is_file():
+        shutil.copyfile(agent_file, claude_dir / "agents" / f"{agent}.md")
+    helpers = gen / "helpers"
+    if helpers.is_dir():
+        for helper in sorted(helpers.glob("*.md")):
+            shutil.copyfile(helper, claude_dir / "agents" / helper.name)
+    company_path = str(company.root)
+    settings = gen / "settings.json"
+    text = settings.read_text(encoding="utf-8") if settings.is_file() else "{}\n"
+    (claude_dir / "settings.json").write_text(text.replace("${COMPANY}", company_path), encoding="utf-8")
+    mcp = gen / "mcp.json"
+    text = mcp.read_text(encoding="utf-8") if mcp.is_file() else '{"mcpServers": {}}\n'
+    (run_dir / "mcp.json").write_text(text.replace("${COMPANY}", company_path), encoding="utf-8")
+    (run_dir / "prompt.md").write_text(prompt_text, encoding="utf-8")
+    return run_dir
+
+
+def _command(company: Company, agent: str, run_dir: Path) -> list[str]:
+    values = {"agent": agent, "mcp_config": str(run_dir / "mcp.json"), "run_dir": str(run_dir),
+              "prompt_file": str(run_dir / "prompt.md"), "company": str(company.root),
+              "python": sys.executable, "harness": str(Path(__file__).resolve().parents[1])}
+    return [part.format(**values) for part in company.agent_command]
+
+
+def execute(company: Company, agent: str, run_dir: Path, task_id: str, run_id: str) -> tuple[int, float]:
+    env = dict(os.environ)
+    env.update({"ACH_RUN_ID": run_id, "ACH_TASK_ID": task_id, "ACH_AGENT": agent,
+                "ACH_COMPANY": str(company.root)})
+    started = time.monotonic()
+    with (run_dir / "prompt.md").open("rb") as stdin, (run_dir / "transcript.jsonl").open("wb") as out, \
+            (run_dir / "stderr.txt").open("wb") as err:
+        try:
+            # Own process group, so a timeout also stops what the agent started (tools, servers).
+            proc = subprocess.Popen(_command(company, agent, run_dir), cwd=run_dir, stdin=stdin, stdout=out,
+                                    stderr=err, env=env, start_new_session=True)
+        except OSError as exc:
+            err.write(f"agent command cannot start: {exc}\n".encode())
+            return 127, time.monotonic() - started
+        try:
+            code = proc.wait(timeout=company.run_timeout_s)
+        except subprocess.TimeoutExpired:
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            proc.wait()
+            err.write(f"run stopped after {company.run_timeout_s} s\n".encode())
+            code = TIMEOUT_EXIT
+    return code, time.monotonic() - started
+
+
+def _record_messages_and_notes(company: Company, task: dict, agent: str, run_id: str, result: dict) -> None:
+    message = result.get("message")
+    if isinstance(message, str) and message.strip():
+        records.write(company.root, "message", who=agent, what=message.strip(), task_id=task["id"], run_id=run_id)
+    notes = [n for n in result.get("notes", []) if isinstance(n, str) and n.strip()][:MAX_NOTES]
+    for note in notes:
+        records.write(company.root, "note", who=agent, what=note.strip()[:300], task_id=task["id"], run_id=run_id,
+                      detail={"agent": agent, "layer": "log"})
+
+
+def _move(conn, company: Company, task: dict, state: str, reason: str, run_id: str) -> tuple[str, str]:
+    board.set_state(conn, company.root, task["id"], state, reason, who="runner", expected=("taken",),
+                    run_id=run_id)
+    return state, reason
+
+
+def _fail(conn, company: Company, task: dict, run_id: str, reason: str) -> tuple[str, str]:
+    # Counters change only after the guarded move, so a task a person moved meanwhile keeps its counts.
+    count = task["fail_count"] + 1
+    if count >= SET_ASIDE_AFTER:
+        moved = _move(conn, company, task, "set_aside", f"failed {count} times: {reason}", run_id)
+    else:
+        moved = _move(conn, company, task, "open", f"failed once: {reason}", run_id)
+    board.update(conn, task["id"], fail_count=count)
+    return moved
+
+
+def _check_name(company: Company, task: dict) -> str:
+    if task["check_name"]:
+        return task["check_name"]
+    agent = company.agents.get(task["agent"])
+    return agent.default_check if agent else ""
+
+
+def finish_maker(conn, company: Company, task: dict, run_id: str, run_dir: Path, exit_code: int) -> tuple[str, str]:
+    if exit_code != 0:
+        return _fail(conn, company, task, run_id, f"exit code {exit_code}")
+    try:
+        result = read_result(run_dir, checker=False)
+    except ResultError as exc:
+        return _fail(conn, company, task, run_id, str(exc))
+    _record_messages_and_notes(company, task, task["agent"], run_id, result)
+    if result["status"] in ("question", "blocked"):
+        detail = result.get("message") or result.get("summary") or "no detail"
+        return _move(conn, company, task, "needs_person", f"agent {result['status']}: {detail}", run_id)
+
+    # Same output: the first run sets the hash; each later run in a row with that hash counts 1.
+    new_hash = outputs_hash(run_dir, result.get("outputs", []))
+    if task["last_output_hash"] and new_hash == task["last_output_hash"]:
+        same = task["same_output_count"] + 1
+        if same >= SET_ASIDE_AFTER:
+            moved = _move(conn, company, task, "set_aside", f"ran {same} times with nothing new", run_id)
+            board.update(conn, task["id"], same_output_count=same)
+            return moved
+        board.update(conn, task["id"], same_output_count=same)
+    else:
+        board.update(conn, task["id"], last_output_hash=new_hash, same_output_count=0)
+    task = board.get(conn, task["id"])
+
+    check = _check_name(company, task)
+    if not check:
+        return _move(conn, company, task, "needs_person", "no fitting check: a person must confirm", run_id)
+    ctx = proofs.CheckContext(company=company.root, task=task, run_dir=run_dir, result=result,
+                              test_command=company.test_command)
+    started = time.monotonic()
+    verdict = proofs.run_check(check, ctx)
+    records.write(company.root, "check", who="runner", what=f"check {check}", task_id=task["id"], run_id=run_id,
+                  ended=verdict, duration_s=time.monotonic() - started, output_ref=_rel(company, run_dir),
+                  detail={"lines": ctx.detail} if ctx.detail else None)
+    if verdict == proofs.FAIL:
+        why = f"check {check} failed" + (f": {ctx.detail[-1]}" if ctx.detail else "")
+        return _fail(conn, company, task, run_id, why)
+    if verdict == proofs.EMPTY:
+        return _move(conn, company, task, "needs_person",
+                     f"check {check} had nothing to look at: a person must confirm", run_id)
+    if task["needs_review"]:
+        _remember_work(company, task["id"], run_dir, result)  # before the state change: the checker needs it
+        return _move(conn, company, task, "review", f"check {check} passed; waiting for the checker", run_id)
+    return _move(conn, company, task, "done", f"check {check} passed", run_id)
+
+
+def _remember_work(company: Company, task_id: str, run_dir: Path, result: dict) -> None:
+    """Keep the maker's outputs (not its summary) for the checker."""
+    outputs = [str((run_dir / o).resolve()) for o in result.get("outputs", [])]
+    work = review.work_file(company, task_id)
+    work.parent.mkdir(parents=True, exist_ok=True)
+    work.write_text(json.dumps({"outputs": outputs, "repo": result.get("repo", "")}, indent=2), encoding="utf-8")
+
+
+def _rel(company: Company, path: Path) -> str:
+    try:
+        return path.resolve().relative_to(company.root).as_posix()
+    except ValueError:
+        return str(path)
+
+
+def _read_any_result(run_dir: Path) -> dict:
+    try:
+        result = json.loads((run_dir / "result.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return result if isinstance(result, dict) else {}
+
+
+def _run(conn, company: Company, task: dict, checker: bool) -> RunOutcome:
+    agent = CHECKER if checker else task["agent"]
+    company.agent(agent)  # raises CompanyError for an agent not on the roster
+    run_id = board.new_id("r")
+    if checker:
+        path = review.work_file(company, task["id"])
+        if not path.is_file():
+            reason = "no saved work for the checker: a person must look"
+            board.set_state(conn, company.root, task["id"], "needs_person", reason, who="runner",
+                            expected=("reviewing",), run_id=run_id)
+            return RunOutcome(task["id"], run_id, 0, 0.0, "needs_person", reason)
+        work = json.loads(path.read_text(encoding="utf-8"))
+        text = prompts.build(company.root, task, agent, closed=board.last_closed(conn, agent), checker=True,
+                             outputs=work.get("outputs", []))
+    else:
+        text = prompts.build(company.root, task, agent, closed=board.last_closed(conn, agent))
+    run_dir = prepare_run_dir(company, agent, run_id, text)
+    exit_code, duration = execute(company, agent, run_dir, task["id"], run_id)
+    facts = transcript.parse(run_dir / "transcript.jsonl")
+    records.write(company.root, "run_end", who=agent, what=f"run of {task['id']}", task_id=task["id"],
+                  run_id=run_id, input_ref=_rel(company, run_dir / "prompt.md"), output_ref=_rel(company, run_dir),
+                  tools_used=facts.tools_used, ended=exit_code, duration_s=duration)
+    for failed in facts.failed_calls:
+        records.write(company.root, "tool_failure", who=agent, what=f"{failed['tool']} failed: {failed['error']}",
+                      task_id=task["id"], run_id=run_id, detail=failed)
+    task = board.get(conn, task["id"])
+    try:
+        if checker:
+            state, reason = review.finish_checker(conn, company, task, run_id, run_dir, exit_code)
+        else:
+            state, reason = finish_maker(conn, company, task, run_id, run_dir, exit_code)
+    except board.StateConflict as exc:
+        current = board.get(conn, task["id"])
+        records.write(company.root, "note", who="runner", what=f"run ended but the task moved meanwhile: {exc}",
+                      task_id=task["id"], run_id=run_id, detail={"layer": "runner"})
+        state, reason = current["state"], current["state_reason"]
+    return RunOutcome(task["id"], run_id, exit_code, duration, state, reason, _read_any_result(run_dir))
+
+
+def run_task(company_root: Path, task_id: str, *, checker: bool = False) -> RunOutcome:
+    """Run one taken (or reviewing) task. Any runner error sends the task to a person, never leaves it taken."""
+    root = Path(company_root).resolve()
+    expected = "reviewing" if checker else "taken"
+    conn = db.connect(root)
+    try:
+        task = board.get(conn, task_id)
+        if task["state"] != expected:
+            raise board.TaskError(f"task {task_id} is {task['state']}, expected {expected}")
+        try:
+            return _run(conn, load(root), task, checker)
+        except Exception as exc:  # noqa: BLE001 (any failure must reach a person, with its reason)
+            reason = f"runner error: {type(exc).__name__}: {exc}"[:500]
+            try:
+                board.set_state(conn, root, task_id, "needs_person", reason, who="runner", expected=(expected,))
+            except board.StateConflict:
+                pass  # someone else moved it already; their state stands
+            records.write(root, "note", who="runner", what=reason, task_id=task_id, detail={"layer": "runner"})
+            return RunOutcome(task_id, "", -1, 0.0, board.get(conn, task_id)["state"], reason)
+    finally:
+        conn.close()

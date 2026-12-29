@@ -205,9 +205,10 @@ agent, `lead:<its lead>` or `shared`. The generator joins each home entry to `sk
 `homes/rules.json` the same way. Each skill and each rule has exactly one home, so the table stays the
 single source.
 
-A task gets `needs_review = 1` when its kind has `publishes = true` or the agent's `needs_review` default is
-true, unless the kind is the company's `auto_publish_kind`. Whoever creates a task can set it either way
-explicitly, which wins. `ach company check` fails on a kind without
+A task gets `needs_review = 1` when its kind has `publishes = true`, unless the kind is the company's
+`auto_publish_kind`; nobody can switch that off. For other kinds the agent's `needs_review` default applies,
+and whoever creates the task can set it either way. A kind not in the agent's `kinds`, or a check not in
+its `checks`, is refused. `ach company check` fails on a kind without
 the flag.
 
 Service modes (question 7): `read-only` gives read and draft tools. `full` adds write tools. Send tools are

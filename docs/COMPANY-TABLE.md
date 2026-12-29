@@ -1,0 +1,91 @@
+# The company table
+
+`company.toml` is the company's own data. It is the single source for every generated file: agent headers,
+skill tables, rule files, block rules and service lists. To change what an agent may use, change this file
+and run `ach gen`. The example is `examples/harbor-bikes/company.toml`.
+
+The shape is frozen. Later versions of the harness add fields. They never rename or remove one.
+
+## 1. `[company]`
+
+| # | Field | Required | Meaning |
+|---|---|---|---|
+| 1 | `name` | yes | The company's name. |
+| 2 | `owners` | yes | List of `{ name, chat_users }`. Only owners approve or deny actions. |
+| 3 | `skills_dir` | no, `skills` | The skills folder, inside the company folder. The skill loop writes only here. |
+| 4 | `scheduler_file` | no, `jobs.toml` | The scheduler file. |
+| 5 | `crash_log` | no, `state/crash.jsonl` | The scheduler's crash log (JSON lines). |
+| 6 | `runs_dir` | no, `state/runs` | Where each run gets its own empty folder. Must have no Claude Code rules file above it (section 7). |
+| 7 | `auto_publish_kind` | no | One kind of work that publishes on its own automated gate instead of the checker. |
+| 8 | `skill_loop` | no, `true` | Switch the nightly skill loop off with `false`. |
+| 9 | `stuck_after_hours` | no, `6` | The daily report lists taken tasks and hand-offs older than this. |
+
+## 2. `[[lead]]`
+
+One block per department lead. A lead is a persona of the owner session, not an agent.
+
+| # | Field | Meaning |
+|---|---|---|
+| 1 | `name` | The lead's name, used in `agent.lead` and in homes as `lead:<name>`. |
+| 2 | `chat_users` | Chat users who speak as this lead. |
+
+## 3. `[[service]]`
+
+One block per connected service (an MCP server).
+
+| # | Field | Meaning |
+|---|---|---|
+| 1 | `name` | The service name. |
+| 2 | `mcp` | The MCP server entry, as Claude Code expects it in an MCP config file. |
+| 3 | `read_tools` | Tools that only read. |
+| 4 | `draft_tools` | Tools that make drafts nobody sees until a person acts. |
+| 5 | `write_tools` | Tools that change data inside the service. |
+| 6 | `send_tools` | Tools that reach someone outside. Never generated onto any agent: sending goes through approvals. |
+
+## 4. `[[agent]]`
+
+| # | Field | Meaning |
+|---|---|---|
+| 1 | `name` | The agent's name. `checker` reviews work; `developer` is the only agent that may start helpers. |
+| 2 | `lead` | A lead name, or `owner-session` (no lead layer of rules). |
+| 3 | `description` | One line, used in the generated header. |
+| 4 | `model` | The model for its runs. |
+| 5 | `tools` | Tools on top of the base set every agent has: Bash, Read, Write, Edit, Glob, Grep. |
+| 6 | `services` | List of `{ name, mode }`. `read-only` gives read and draft tools. `full` adds write tools. |
+| 7 | `checks` | The usual proof checks for its work: built-in names or `command:<path inside the company folder>`. |
+| 8 | `default_check` | One of `checks`. Empty means a person must confirm its tasks. |
+| 9 | `needs_review` | Default for its tasks: the checker reviews them. |
+| 10 | `kinds` | List of `{ name, publishes }`. `publishes` is required. A publishing kind always needs the checker, unless it is the `auto_publish_kind`. |
+| 11 | `helpers` | Developer only. List of `{ name, description, tools, model }`. |
+
+## 5. `[approvals]`, `[adapters]`, `[runner]`, `[site_check]`
+
+| # | Field | Meaning |
+|---|---|---|
+| 1 | `approvals.enabled` | Action kinds agents may request. Each needs its own tested program. |
+| 2 | `approvals.tiers` | Optional table `kind = tier` that changes the default tier list. |
+| 3 | `adapters.*` | `module:attribute` of each adapter: `chat`, `sender`, `poster`, `model`, and one per enabled kind. |
+| 4 | `runner.agent_command` | The command that starts one run. Placeholders: `{agent}`, `{mcp_config}`, `{run_dir}`, `{prompt_file}`, `{company}`, `{python}`, `{harness}`. The prompt arrives on standard input. |
+| 5 | `runner.test_command` | The command the `dev-task` check runs. |
+| 6 | `site_check.desktop_width`, `site_check.phone_width` | Screenshot widths. The browser launcher comes from the `ACH_BROWSER` environment variable. |
+
+## 6. Homes, skills index and scheduler file
+
+| # | File | Shape |
+|---|---|---|
+| 1 | `homes/skills.json` | JSON list of `{ id, home, kind, hard, one_line, confidence, note? }`. `id` is a skill name. |
+| 2 | `homes/rules.json` | Same shape. `kind = rule` entries are rules; `kind = reference` entries are facts, kept out of runs and listed in a facts index. |
+| 3 | `skills-index.json` | JSON list of `{ skill, place, path, desc, plan_owner }`. Joined to `homes/skills.json` on `skill` = `id`. |
+| 4 | `jobs.toml` | One `[[job]]` per job: `name`, `owner`, `desc`, `cron`, `cmd`, `managed`, `criticality`, `timeout`, `catchup`, `autofix`, optional `monitor_only`. |
+
+Allowed values of `home`: an agent name; `lead:<lead>`; `shared`; `owner-session` (the owners' chat only, goes
+to no agent); `project:<folder>` (outside the roster). Every skill, rule and job has exactly one home.
+
+## 7. Where runs happen
+
+Claude Code loads every rules file (`CLAUDE.md`, `CLAUDE.local.md`, `.claude/CLAUDE.md`, `.claude/rules/`) in
+the folders above its working folder. A run folder inside a company project would load the owners' own
+rules. `ach company check` refuses a `runs_dir` with such a file in it or in any folder above it. Put
+`runs_dir` in a folder with nothing above it, for example `/srv/agent-runs`. The user-level rules file in
+the home folder's `.claude/` loads in every run anyway; keep it free of owner-only rules or run agents
+under their own login.
