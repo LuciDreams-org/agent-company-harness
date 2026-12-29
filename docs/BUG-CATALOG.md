@@ -85,3 +85,24 @@ names a test that does not exist. The last column has the form `tests/<file>.py:
 | 78 | The archive removed failed-call entries before saving them | Wave 5 review 2 | tests/test_tool_failures.py::TestLedger.test_archive_that_cannot_save_leaves_the_ledger_whole |
 | 79 | A perform that proved nothing was sent threw away the owner's approval | Owner answer | tests/test_approvals.py::TestAnswers.test_a_program_that_proves_nothing_left_keeps_the_approval_for_an_owner_retry |
 | 80 | An owner could not stop a task while a run held it | Owner answer | tests/test_leads.py::TestOwnerStop.test_owner_stops_a_sleeping_run |
+| 81 | A record written in the same second as the last report showed in two reports (record times are whole seconds) | Wave 6 build | tests/test_report.py::TestPostingAndFailures.test_records_written_in_the_same_second_as_a_report_are_in_exactly_one |
+| 82 | The facts file could be written through a planted link or over the company table, and a run could read files its limits hide | Wave 6 review | tests/test_facts.py::TestFacts.test_the_facts_file_never_lands_on_a_company_file |
+| 83 | Inside a run, `ach facts extract` read and wrote outside the run's folder | Wave 6 review | tests/test_facts.py::TestFacts.test_inside_a_run_only_the_runs_own_folder_is_used |
+| 84 | A report whose post failed (or `--no-post`) still moved the window, so its failed jobs and runs were never delivered | Wave 6 review | tests/test_report.py::TestPostingAndFailures.test_a_failed_post_or_no_post_keeps_the_window |
+| 85 | A task title or reason could add headings and numbered lines to the owners' report, and one long line pushed the other parts out of the chat post | Wave 6 review | tests/test_report.py::TestPostingAndFailures.test_titles_and_reasons_cannot_make_headings_or_numbered_lines |
+| 86 | A due date of 9999-12-31 stopped the whole daily plan | Wave 6 review | tests/test_plan.py::TestPriorities.test_a_due_value_that_is_not_a_date_is_listed_never_guessed |
+| 87 | The 4000-character cut dropped the last parts of the chat post, failed checks included | Wave 6 review | tests/test_report.py::TestPostingAndFailures.test_a_long_report_is_cut_for_chat_and_names_the_file |
+| 88 | A failed generator write after accept left the role file changed and the proposal stuck | Wave 6 review | tests/test_role_feedback.py::TestDecide.test_accept_is_all_or_nothing |
+| 89 | The weekly run proposed a change of a line that already had one waiting | Wave 6 review | tests/test_role_feedback.py::TestDecide.test_a_second_run_never_proposes_the_same_line_twice |
+| 90 | The plan's priority change reset a stuck run's clock, so the report missed it | Wave 6 review | tests/test_plan.py::TestPriorities.test_a_priority_change_keeps_a_stuck_runs_clock |
+| 91 | A skill link pointed somewhere else was not shown as a change | Wave 6 review | tests/test_report.py::TestPostingAndFailures.test_snapshot_lists_links_without_following_them |
+| 92 | A proposals file that was not a list was read as empty and wiped at the next save | Wave 6 review | tests/test_role_feedback.py::TestDecide.test_a_proposals_file_that_is_not_a_list_is_never_wiped |
+| 93 | A hard link at the facts file name carried the write to a company file | Wave 6 review 2 | tests/test_facts.py::TestFacts.test_a_hard_link_never_carries_the_write_or_the_read_to_a_company_file |
+| 94 | Accepting a role change turned other line breaks (U+2028, a lone CR) in the file into new lines | Wave 6 review 2 | tests/test_role_feedback.py::TestDecide.test_accept_leaves_every_other_line_byte_for_byte |
+| 95 | A record whose text held U+2028 or U+0085 was split in two by every reader and lost | Wave 6 review 2 | tests/test_report.py::TestPostingAndFailures.test_a_record_holding_a_line_separator_is_not_lost |
+| 96 | A first report that read no record did not anchor the next report's window | Wave 6 review 2 | tests/test_report.py::TestPostingAndFailures.test_a_first_report_that_read_nothing_still_anchors_the_next |
+| 97 | A task title could carry a chat mention or link into the owners' post | Wave 6 review 2 | tests/test_report.py::TestPostingAndFailures.test_chat_mentions_and_links_are_made_harmless |
+| 98 | A change an owner dropped was proposed again the next week | Wave 6 review 2 | tests/test_role_feedback.py::TestDecide.test_a_dropped_change_is_not_proposed_again |
+| 99 | A missing role file or a hand-edited proposal ended `ach roles` in a traceback | Wave 6 review 2 | tests/test_role_feedback.py::TestDecide.test_bad_files_give_a_plain_refusal |
+| 100 | A run an owner stopped counted as the agent's failed run | Wave 6 review 2 | tests/test_role_feedback.py::TestCount.test_a_run_an_owner_stopped_is_not_the_agents_failure |
+| 101 | `ACH_RUN_ID=..` made the facts step's run folder a parent folder | Wave 6 review 2 | tests/test_facts.py::TestFacts.test_inside_a_run_only_the_runs_own_folder_is_used |

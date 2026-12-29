@@ -131,17 +131,20 @@ def set_state(conn: sqlite3.Connection, company: Path, task_id: str, state: str,
     return get(conn, task_id)
 
 
-def update(conn: sqlite3.Connection, task_id: str, **fields: object) -> dict:
+def update(conn: sqlite3.Connection, task_id: str, *, touch: bool = True, **fields: object) -> dict:
+    """Change fields. `touch=False` keeps `updated_at`: the daily plan's priority change must not reset the
+    clock that tells the report a run is stuck."""
     bad = set(fields) - UPDATABLE
     if bad:
         raise TaskError(f"fields cannot be changed this way: {sorted(bad)}")
     if fields:
         names = sorted(fields)
         assignments = ", ".join(f"{name} = ?" for name in names)
-        conn.execute(
-            f"UPDATE tasks SET {assignments}, updated_at = ? WHERE id = ?",
-            [fields[name] for name in names] + [records.now_iso(), task_id],
-        )
+        values = [fields[name] for name in names]
+        if touch:
+            assignments += ", updated_at = ?"
+            values.append(records.now_iso())
+        conn.execute(f"UPDATE tasks SET {assignments} WHERE id = ?", [*values, task_id])
     return get(conn, task_id)
 
 

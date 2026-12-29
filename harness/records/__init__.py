@@ -15,6 +15,7 @@ from pathlib import Path
 KINDS = frozenset({
     "task", "message", "run_end", "check", "verdict", "approval", "skill_use",
     "skill_update", "note", "chat_route", "routing", "tool_failure", "job_failure",
+    "plan", "report", "role_change", "facts",
 })
 FIELDS = ("ts", "kind", "task_id", "run_id", "who", "what", "input_ref", "output_ref",
           "tools_used", "ended", "duration_s", "detail")
@@ -59,12 +60,18 @@ def write(company: Path, kind: str, *, who: str, what: str, task_id: str = "", r
     return record
 
 
+def lines_of(path: Path) -> list[str]:
+    """The lines of a records file, split on "\\n" only. Records are written with `ensure_ascii=False`, so a
+    text may hold U+2028 or U+0085; `str.splitlines` would split such a record in two and lose it."""
+    return path.read_text(encoding="utf-8", errors="replace").split("\n")
+
+
 def bad_lines(company: Path) -> int:
     """How many record lines cannot be read. The daily report shows this number."""
     folder = records_dir(company)
     count = 0
     for path in sorted(folder.glob("*.jsonl")) if folder.is_dir() else []:
-        for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+        for line in lines_of(path):
             if not line.strip():
                 continue
             try:
@@ -84,7 +91,7 @@ def read(company: Path, *, task_id: str | None = None, kind: str | None = None,
     for path in sorted(folder.glob("*.jsonl")):
         if since and path.stem < since[:10]:
             continue
-        for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+        for line in lines_of(path):
             if not line.strip():
                 continue
             try:

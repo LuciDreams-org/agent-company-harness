@@ -15,7 +15,8 @@ from pathlib import Path
 COMMAND_MODULES: list[str] = ["harness.board.cli", "harness.runner.cli", "harness.company.cli",
                                "harness.generator.cli", "harness.roles.cli", "harness.jobs.cli",
                                "harness.chat.cli", "harness.sitecheck.cli", "harness.approvals.cli",
-                               "harness.memory.cli", "harness.skills.cli"]
+                               "harness.memory.cli", "harness.skills.cli", "harness.plan.cli",
+                               "harness.report.cli", "harness.facts.cli"]
 
 
 class UsageError(ValueError):

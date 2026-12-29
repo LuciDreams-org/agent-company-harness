@@ -10,7 +10,7 @@ written with one append call, so runs in parallel never mix lines. Lines are nev
 | # | Field | Meaning |
 |---|---|---|
 | 1 | `ts` | Time in UTC, ISO 8601. |
-| 2 | `kind` | `task`, `message`, `run_end`, `check`, `verdict`, `approval`, `skill_use`, `skill_update`, `note`, `chat_route`, `routing`, `tool_failure`, `job_failure`. |
+| 2 | `kind` | `task`, `message`, `run_end`, `check`, `verdict`, `approval`, `skill_use`, `skill_update`, `note`, `chat_route`, `routing`, `tool_failure`, `job_failure`, `plan`, `report`, `role_change`, `facts`. |
 | 3 | `task_id`, `run_id` | Links to the task and the run. Empty when not about one. |
 | 4 | `who` | Who acted: an agent, `runner`, `owner:<name>`, `lead:<name>`, `job:<name>`. |
 | 5 | `what` | One line on what happened. For a message, the message. |
@@ -28,6 +28,11 @@ Details of the memory and skill loop records:
 | 2 | `skill_use` | `skill`: a skill the run read (a file in its folder) or called by name. |
 | 3 | `skill_update` | From the skill writer: `skill`, `file`, `backup` (the backup id that undoes it). From the same-night check: `update`, `skill`, `check` (`pass` or `fail`), `day`; `ended` is the check result. |
 | 4 | `tool_failure` | `tool`, `input`, `error` of one failed call. The runner also adds it to `memory/tool-failures.jsonl`. |
+| 5 | `plan` | One per `ach plan daily`: `lines` (what it did) and `priority_changes`. Each priority change is also a `task` record. |
+| 6 | `report` | One per `ach report daily`: `parts` (lines per part), `broken` (parts that failed, and `chat post` when the post failed), `delivered`, and `through` (the file and line of the last record the report read); `output_ref` is the saved report; `ended` is `ok` or `not delivered`. The next report's window starts after the `through` place of the last delivered report. |
+| 7 | `routing` | One routing decision of the model router: `model` (the model it chose) and `saved_usd` (against the default model). Read by part 6 of the daily report. |
+| 8 | `role_change` | A proposed, accepted or dropped role file change: `id`, `agent`, and for accepted ones `version`. |
+| 9 | `facts` | One per `ach facts extract`: `facts` (count kept) and `dropped`; `output_ref` is the facts file. |
 
 Example line (one line in the file):
 

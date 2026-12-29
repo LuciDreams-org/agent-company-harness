@@ -134,7 +134,22 @@ an agent runs, `state/work/running/<task id>.json` names its process.
 `approved` with the reason, and an owner may run `ach approve perform <id>` again. Nothing retries by
 itself. Any other failure inside the program leaves the outcome unknown.
 
-## 8. Where runs happen
+## 8. Plan, report and feedback
+
+None of these needs a field in the company table. The daily report uses `stuck_after_hours` from
+`[company]` and the `chat` adapter.
+
+| # | Command | What it does | Files |
+|---|---|---|---|
+| 1 | `ach plan daily` | Adds a task for each failed job, then sets priorities: overdue 1, due within 1 day at most 2. No model. A due value is `YYYY-MM-DD` or an ISO time. | none |
+| 2 | `ach report daily` | The owners' report in 7 parts (needs you, failed jobs, runs, changed agent and skill files, new notes and skill updates, routing, failed checks), posted through the chat adapter. No model. Its window and file changes start at the last delivered report (with one report a day: the day before). A report whose post failed, with a broken part, or run with `--no-post` is not delivered, so the next one holds the same items again. | `state/reports/daily-<time>.md`, `state/snapshots/<time>.json` |
+| 3 | `ach roles proposals` | Counts rejected reviews and failed runs per agent over 7 days; for at most 2 agents with 2 or more, one model call with no tools proposes exact line changes to the role file. | `state/reports/rejects-<day>.md`, `state/roles/proposals.json` |
+| 4 | `ach roles accept <id>`, `ach roles drop <id>` | An owner decides one proposal. Accept changes the line, sets the next version and today's date, and writes the generated files again. | `roles/<agent>.md`, `generated/` |
+| 5 | `ach facts extract <file>` | Outside text to plain facts, by a model call with no tools; agents run it before working from an email or a page. The facts file name ends with `.facts.md` and is never written through a link. Inside a run, the text and the facts file must be in the run's own folder. | `<file>.facts.md` or `--out` |
+
+Agents cannot read `state/reports/`, `state/snapshots/` or `state/roles/`.
+
+## 9. Where runs happen
 
 Claude Code loads every rules file (`CLAUDE.md`, `CLAUDE.local.md`, `.claude/CLAUDE.md`, `.claude/rules/`) in
 the folders above its working folder. A run folder inside a company project would load the owners' own

@@ -1,8 +1,9 @@
 """Design check 1: a task added each way goes from open to done on script proof.
 
-Wave 1 covers the command way. The chat way and the plan way are added with their parts.
+Wave 1 covers the command way, wave 3 the chat way, wave 6 the plan way.
 """
 
+import json
 import unittest
 
 from harness import records
@@ -19,6 +20,18 @@ class TestAddWays(CompanyTest):
         shown = self.ach("task", "show", task_id).stdout
         self.assertIn('"state": "done"', shown)
         self.assertIn("check file-nonempty passed", shown)
+        checks = list(records.read(self.company, task_id=task_id, kind="check"))
+        self.assertEqual([c["ended"] for c in checks], ["pass"])
+
+    def test_plan_way_to_done(self):
+        crash = self.company / "state" / "crash.jsonl"
+        crash.parent.mkdir(parents=True, exist_ok=True)
+        crash.write_text(json.dumps({"job": "margin-report", "ts": "2026-05-04T02:00:00Z", "exit": 1,
+                                     "output": "margin file missing"}) + "\n")
+        self.plan({"Job margin-report failed": [done_step()]})
+        out = self.ach("plan", "daily").stdout
+        task_id = out.split("task ")[1].split()[0]
+        self.assertIn(f"{task_id}  done", self.ach("runner", "tick", "--wait").stdout)
         checks = list(records.read(self.company, task_id=task_id, kind="check"))
         self.assertEqual([c["ended"] for c in checks], ["pass"])
 
