@@ -102,7 +102,8 @@ TASKS = [
 
 def make_copy(base: Path) -> tuple[Path, dict[str, Path]]:
     company = base / "company"
-    shutil.copytree(EXAMPLE, company, ignore=shutil.ignore_patterns("state", "generated"))
+    # integrations.toml is left out: its router address is made up, and a real run must reach a real model.
+    shutil.copytree(EXAMPLE, company, ignore=shutil.ignore_patterns("state", "generated", "integrations.toml"))
     table_file = company / "company.toml"
     text = table_file.read_text(encoding="utf-8")
     text = re.sub(r'^runs_dir = ".*"$', 'runs_dir = "../runs"', text, count=1, flags=re.M)

@@ -18,10 +18,12 @@ Changed:
 - An approver row may name `agent = "lead"`: each lead agent answers the requests of its own agents only.
 - Every lead step is a `lead` record; the daily report has 12 parts (new: what lead agents delegated, accepted and sent back).
 - The board's tasks table gets two columns (`lead_step`, `lead_round`), added on first open.
-- The example company has a lead agent, `marketing-lead`, which leads `content-writer` and `social`.
+- The example company has a lead agent, `marketing-lead`, which leads `content-writer` and `social`. It runs on `opus`; the example's new `integrations.toml` turns the model router on for every other agent but the checker, so the lead keeps its own model.
+- `ach cost` has a "Per model" part, and part 9 of the daily report has one line per model, each with the agent runs on that model and who ran them.
 
 Must do:
 - Nothing for lead agents unless you add one. To add one, give it a role file, a review log and a kind of its own (see `examples/harbor-bikes`), then run `ach gen`.
+- If you route models: to keep a lead on its own `model`, list in `[router] agents` every agent but the lead (`examples/harbor-bikes/integrations.toml`).
 - Add the new `agent-approvals` job of `examples/blank/jobs.toml` (`harness/bin/ach approve agents`, every 5 minutes) to your `jobs.toml` and your scheduler. With agent approval off it changes nothing.
 - Before you turn agent approval on, read `docs/GO-LIVE.md` section 7: hand over low-risk kinds that are easy to undo first, and keep the rest with the owners.
 - A company `scores.toml` that lists every weight may add `approval_overruled`; without it the default (-2.0) is used.

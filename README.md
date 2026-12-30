@@ -31,7 +31,9 @@ This tries the example company in a scratch folder with the stub agent, a small 
 `claude -p` and plays scripted steps. Run it from a fresh clone of this repository.
 
 Warning: without the two `export` lines below, `ach runner tick` starts real `claude -p` runs, with
-permission prompts off (`--permission-mode bypassPermissions`), as your own login.
+permission prompts off (`--permission-mode bypassPermissions`), as your own login. The example's
+`integrations.toml` also points its agents at a made-up local model router: real runs of the example need
+`enabled = false` there.
 
 ```sh
 CLONE=$PWD

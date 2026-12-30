@@ -101,7 +101,7 @@ kinds = [{ name = "post", publishes = true }, { name = "reply", publishes = true
 name = "marketing-lead"
 lead = "marketing"
 description = "Splits marketing tasks into parts for the content writer and the social agent, reviews each part and reports one result."
-model = "sonnet"
+model = "opus"  # a lead runs on the strongest model; integrations.toml routes the agents it leads, not it
 tools = []
 checks = []
 default_check = ""

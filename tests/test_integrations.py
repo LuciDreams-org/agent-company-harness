@@ -44,6 +44,11 @@ ON = ALL_OFF.replace("enabled = false", "enabled = true")
 
 
 class IntegrationRun(CompanyTest):
+    def setUp(self):
+        super().setUp()
+        # The example company ships its own integrations.toml; these tests start from no file.
+        (self.company / "integrations.toml").unlink(missing_ok=True)
+
     def run_one(self, title: str, agent: str = "finance", step: dict | None = None) -> Path:
         self.plan({title: [step or {**done_step(), "env": True}]})
         self.ach("task", "add", "--agent", agent, "--kind", self.kind(agent), "--title", title)

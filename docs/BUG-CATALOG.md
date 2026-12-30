@@ -226,3 +226,4 @@ names a test that does not exist. The last column has the form `tests/<file>.py:
 | 219 | A lead's own `new_tasks` and `approval_requests` were dropped without a trace | Grill of the lead change | tests/test_lead_agents.py::TestGrillFixes.test_a_lead_that_files_tasks_or_requests_itself_fails_the_round |
 | 220 | A part's output linked out of its run folder reached the lead's prompt | Grill of the lead change | tests/test_lead_agents.py::TestGrillFixes.test_an_output_linked_out_of_the_run_folder_is_not_shown_to_the_lead |
 | 221 | A tick that read a waiting lead task earlier could clear a later wait | Grill of the lead change | tests/test_lead_agents.py::TestGrillFixes.test_a_stale_wake_does_not_clear_a_later_wait |
+| 222 | The example company's own integrations.toml made the "no file" integration run route to the router | Full check | tests/test_integrations.py::TestOffAndOn.test_every_block_off_is_the_same_as_no_file |

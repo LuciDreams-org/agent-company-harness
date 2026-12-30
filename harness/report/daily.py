@@ -10,7 +10,7 @@
 | 6 | Routing decisions and savings | `routing` records (written when the router is on) |
 | 7 | Every update that failed its check | `skill_update` records with check `fail` |
 | 8 | Every approval request refused at filing or withdrawn, with its task and reason | `approval` records ended `refused` or `withdrawn` |
-| 9 | Cost per agent, the total, and the three most costly tasks; each figure marked reported, worked out or unknown | `run_end`, `model_call` and `facts` records with usage (`harness/cost`) |
+| 9 | Cost per agent, runs and cost per model, the total, and the three most costly tasks; each figure marked reported, worked out or unknown | `run_end`, `model_call` and `facts` records with usage (`harness/cost`) |
 | 10 | Agents whose trust score fell, with the reason lines (worked out by rule, information only) | `score` records of type `trust` |
 | 11 | What approver agents approved, denied or sent to an owner, with the reason, and owner answers that overruled them | `approval` records with `agent_decision` or `overrules` |
 | 12 | What each lead agent delegated, accepted, sent back, answered and reported, with one count line per lead | `lead` records |
@@ -260,6 +260,7 @@ def costs(company: Company, found: list[dict]) -> list[str]:
     for item in items:
         groups.setdefault(item["who"], []).append(item)
     lines = [cost.line(who, group) for who, group in sorted(groups.items())]
+    lines += cost.per_model(items)  # runs per model: what the leads on a strong model cost
     lines.append(cost.line("Total", items))
     per_task: dict[str, list[dict]] = {}
     for item in items:

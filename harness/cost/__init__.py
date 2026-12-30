@@ -194,6 +194,21 @@ def summed(items: list[dict]) -> tuple[float, int, str]:
     return sum(known), unknown, "+".join(bases) or UNKNOWN
 
 
+def per_model(items: list[dict]) -> list[str]:
+    """One line per model: its agent runs (run ends that reported usage; a run with none has no model to
+    count under), with who ran them, then the line of all its calls. So
+    the owners see what a lead on a strong model costs next to the routed agents."""
+    groups: dict[str, list[dict]] = {}
+    for item in items:
+        groups.setdefault(item["model"], []).append(item)
+    out = []
+    for model, group in sorted(groups.items()):
+        runs = [i for i in group if i["kind"] == "run_end"]
+        who = ", ".join(sorted({i["who"] for i in runs})) or "no agent runs"
+        out.append(f"{line(f'model {model}', group)}; {len(runs)} agent runs with usage ({who})")
+    return out
+
+
 def line(label: str, items: list[dict]) -> str:
     total, unknown, marks = summed(items)
     tokens = sum(i["tokens"] for i in items)

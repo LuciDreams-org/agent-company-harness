@@ -47,6 +47,9 @@ def cmd_cost(args: argparse.Namespace) -> int:
     print("\n## Per agent\n")
     for number, (who, group) in enumerate(sorted(by_agent.items()), start=1):
         print(f"{number}. {cost.line(clean_line(who, 80), group)}")
+    print("\n## Per model\n")
+    for number, text in enumerate(cost.per_model(items), start=1):
+        print(f"{number}. {clean_line(text, 400)}")
     print("\n## Per day and agent\n")
     for number, ((day, who), group) in enumerate(sorted(by_day.items()), start=1):
         print(f"{number}. {cost.line(f'{day} {clean_line(who, 80)}', group)}")

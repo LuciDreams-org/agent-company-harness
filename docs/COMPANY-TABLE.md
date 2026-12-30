@@ -158,7 +158,7 @@ None of these needs a field in the company table. The daily report uses `stuck_a
 | 4 | `ach roles accept <id>`, `ach roles drop <id>` | An owner decides one proposal. Accept changes the line, sets the next version and today's date, and writes the generated files again. | `roles/<agent>.md`, `generated/` |
 | 5 | `ach facts extract <file>` | Outside text to plain facts, by a model call with no tools; agents run it before working from an email or a page. The facts file name ends with `.facts.md` and is never written through a link. Inside a run, the text and the facts file must be in the run's own folder. | `<file>.facts.md` or `--out` |
 | 6 | `ach page` | The owner page from the board and the records (`docs/DESIGN.md` section 16). No model; it changes nothing. | `state/page/index.html` (mode 600) |
-| 7 | `ach cost [--days N \| --from D --to D]` | Cost per agent and per day; each figure reported, worked out or unknown. | none |
+| 7 | `ach cost [--days N \| --from D --to D]` | Cost per agent, per model (with the agent runs on it and who ran them) and per day; each figure reported, worked out or unknown. | none |
 | 8 | `ach scores trust` | The daily job (`trust-score` in the jobs file): trust scores for the whole days not scored yet. Information only. | `score` records |
 | 9 | `ach scores show \| quality \| briefs` | Trust scores with 7-day change and reasons; run quality per day; the lowest brief scores. | none |
 | 10 | `ach notes correct --text ... --agent <a> [--again <note id or role>]` | An owner correction for one agent. `--again` names the note or the role file the agent already held on the matter; the same words twice count too. That is the strongest drain of its trust score. | `memory/corrections.jsonl` |

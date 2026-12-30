@@ -297,6 +297,40 @@ class TestGrillFixes(LeadTest):
             conn.close()
 
 
+class TestLeadModel(LeadTest):
+    """Items 13 to 15: a lead has its own model, the router may leave it out, and cost shows runs per model."""
+
+    def test_the_lead_keeps_its_own_model_while_the_agents_it_leads_are_routed(self):
+        generated = self.company / "generated" / "agents"
+        self.assertIn("\nmodel: opus\n", (generated / "marketing-lead.md").read_text())
+        self.assertIn("\nmodel: sonnet\n", (generated / "social.md").read_text())
+        self.plan({"spring campaign": [{"env": True, "result": {"status": "done", "summary": "split",
+                                                                 "parts": [PARTS[1]]}}],
+                   "spring post": [{"env": True, **done({"post.md": POST}, POST_REQUEST)}]})
+        self.lead_task()
+        self.ticks(2)
+        seen = {}
+        for path in (self.company / "runs").rglob("env-seen.json"):
+            env = json.loads(path.read_text())
+            seen[env["ACH_AGENT"]] = env.get("ANTHROPIC_BASE_URL", "")
+        self.assertEqual(seen["marketing-lead"], "")  # not routed: its agent file's model holds
+        self.assertEqual(seen["social"], "http://127.0.0.1:9400")
+
+    def test_cost_shows_runs_per_model(self):
+        for who, model in (("marketing-lead", "opus"), ("social", "sonnet"), ("content-writer", "sonnet")):
+            records.write(self.company, "run_end", who=who, what="run", task_id="t-x", run_id=f"r-{who}",
+                          detail={"usage": {"model": model, "tokens_in": 1000, "tokens_out": 100, "turns": 2,
+                                            "cost_usd": 0.5}})
+        out = self.ach("cost", "--days", "1").stdout
+        part = out.split("## Per model", 1)[1].split("## Per day", 1)[0]
+        self.assertIn("model opus: 0.50 USD", part)
+        self.assertIn("1 agent runs with usage (marketing-lead)", part)
+        self.assertIn("2 agent runs with usage (content-writer, social)", part)
+        self.ach("report", "daily", "--no-post")
+        report = next((self.company / "state" / "reports").glob("daily-*.md")).read_text()
+        self.assertIn("1 agent runs with usage (marketing-lead)", report.split("## 9.", 1)[1].split("## 10.", 1)[0])
+
+
 class TestLeadTable(LeadTest):
     def edit(self, old: str, new: str) -> None:
         path = self.company / "company.toml"

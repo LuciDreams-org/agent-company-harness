@@ -1,0 +1,13 @@
+# Optional tools for each run (harness/integrations/config.py). Every block is off unless enabled = true.
+#
+# The model router picks a model per request for the agents it lists. The lead agent is left out on
+# purpose: it keeps its own model from company.toml (opus), the strongest one, while the agents it
+# leads are routed. The checker is left out by default. The address is a made-up local router; the
+# real dry runs (tests/real/dry_runs.py) leave this file out of their copy, so they reach the model
+# program's own default. To run the example for real without a router, set enabled = false.
+
+[router]
+enabled = true
+agents = ["content-writer", "social", "support-inbox", "finance", "ops", "developer"]
+base_url = "http://127.0.0.1:9400"
+ledger = "state/router/ledger.jsonl"
