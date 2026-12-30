@@ -16,8 +16,16 @@ class TestRoleFormat(unittest.TestCase):
     def test_example_passes_default_level(self):
         self.assertEqual(roles.check(self.company), [])
 
-    def test_example_is_not_final_yet(self):
-        self.assertTrue(any("final level" in p for p in roles.check(self.company, final=True)))
+    def test_example_passes_the_final_level(self):
+        # Every example role file has 3 review rounds and a passing dry run of its current text
+        # (tests/real/dry_runs.py). Editing a role file without a new dry run fails here.
+        self.assertEqual(roles.check(self.company, final=True), [])
+
+    def test_an_edited_role_file_needs_a_new_dry_run(self):
+        role = self.company / "roles" / "finance.md"
+        role.write_text(role.read_text() + "\nOne more line.\n")
+        self.assertTrue(any("final level needs a passing dry run" in p
+                            for p in roles.check(self.company, final=True)))
 
     def test_parts_out_of_order_are_found(self):
         path = self.company / "roles" / "ops.md"
@@ -58,10 +66,16 @@ class TestRoleFormat(unittest.TestCase):
     def test_final_level_needs_three_rounds_and_a_dry_run_of_this_file(self):
         role = (self.company / "roles" / "ops.md").read_text()
         log = self.company / "roles" / "reviews" / "ops.md"
-        rounds = "".join(f"\n## Round {n}\n\nReviewer: r\nDate: 2026-12-29\nTasks walked: a; b\nFindings: none\n"
-                         for n in (2, 3))
+        two_rounds = log.read_text().split("\n## Round 3\n")[0]
+        log.write_text(two_rounds)
+        found = [p for p in roles.check(self.company, final=True) if "reviews/ops.md" in p]
+        self.assertTrue(any("needs 3 rounds" in p for p in found), found)
+        self.assertTrue(any("needs a passing dry run" in p for p in found), found)
         digest = hashlib.sha256(role.encode()).hexdigest()
-        log.write_text(log.read_text() + rounds + f"\nDry run: {digest} r-0123456789 pass\n")
+        round3 = "\n## Round 3\n\nReviewer: r\nDate: 2026-12-29\nTasks walked: a; b\nFindings: none\n"
+        log.write_text(two_rounds + round3 + f"\nDry run: {digest} r-0123456789 fail\n")
+        self.assertTrue([p for p in roles.check(self.company, final=True) if "reviews/ops.md" in p])  # a fail
+        log.write_text(two_rounds + round3 + f"\nDry run: {digest} r-0123456789 pass\n")
         self.assertFalse([p for p in roles.check(self.company, final=True) if "reviews/ops.md" in p])
         (self.company / "roles" / "ops.md").write_text(role + "\nOne more line.\n")
         self.assertTrue([p for p in roles.check(self.company, final=True) if "reviews/ops.md" in p])

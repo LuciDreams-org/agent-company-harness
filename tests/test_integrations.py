@@ -1,6 +1,7 @@
 """Integrations config applied by the runner (plan section 11) and router ledger copy (plan rule 16)."""
 
 import json
+import os
 import unittest
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -60,6 +61,14 @@ class IntegrationRun(CompanyTest):
             env.pop(key)
         return {"files": {k: v.replace(run_dir.name, "<run>") for k, v in files.items()
                           if k not in ("prompt.md", "prompt-seen.md")}, "env": env}
+
+
+class TestAchReach(IntegrationRun):
+    def test_a_run_can_type_ach_and_reach_its_company(self):
+        env = json.loads((self.run_one("count the bells") / "env-seen.json").read_text())
+        self.assertEqual(env["ACH_COMPANY_DIR"], str(self.company.resolve()))
+        first = env["PATH"].split(os.pathsep)[0]
+        self.assertTrue((Path(first) / "ach").is_file(), first)
 
 
 class TestOffAndOn(IntegrationRun):

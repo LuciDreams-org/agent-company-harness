@@ -45,7 +45,7 @@ class TestOneOpenTaskPerJob(JobFailuresTest):
         self.assertEqual((task["kind"], task["source"], task["job_name"], task["priority"]),
                          ("job-failure", "job-failure", "stock-sync", 1))
         self.assertIn("stock-sync: failed night 1", task["body"])
-        self.assertIn("autofix: on", task["body"])
+        self.assertIn("autofix: diagnose-only", task["body"])  # it writes to the live store
         messages = records.read(self.company, task_id=task["id"], kind="message")
         self.assertEqual([m["what"] for m in messages],
                          ["failed again at 2026-12-02T02:00:00Z (exit 1)", "failed again at 2026-12-03T02:00:00Z (exit 1)"])

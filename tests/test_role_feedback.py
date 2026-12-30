@@ -2,6 +2,7 @@
 with the most problems, checked line changes, and an owner who accepts (new version and date) or drops."""
 
 import os
+import re
 
 from harness import records
 from harness.company.table import load
@@ -9,8 +10,8 @@ from harness.roles import feedback
 from tests.support import CompanyTest
 from tests.test_memory import prompts, queue
 
-OLD = "1. Every number in a report names its source file."
-NEW = "1. Every number in a report names its source file and the row it came from."
+OLD = "3. You never change data in any system."
+NEW = "3. You never change data in any system, and you never move money."
 
 
 class FeedbackTest(CompanyTest):
@@ -93,12 +94,13 @@ class TestDecide(FeedbackTest):
         pid = self.proposed()
         for who in ("lead:finance", "finance"):
             self.assertEqual(self.ach("roles", "accept", pid, "--as", who, check=False).returncode, 1, who)
+        before = int(re.search(r"\nVersion (\d+), ", self.role.read_text()).group(1))
         out = self.ach("roles", "accept", pid, "--as", "owner:maya").stdout
-        self.assertIn("Version 2, ", out)
+        self.assertIn(f"Version {before + 1}, ", out)
         text = self.role.read_text()
         self.assertIn(NEW, text)
         self.assertNotIn(OLD + "\n", text)
-        self.assertRegex(text, r"\nVersion 2, \d{4}-\d{2}-\d{2}\n")
+        self.assertRegex(text, rf"\nVersion {before + 1}, \d{{4}}-\d{{2}}-\d{{2}}\n")
         self.ach("gen", "--check")
         self.assertIn(NEW, (self.company / "generated" / "agents" / "finance.md").read_text())
         self.ach("roles", "check")

@@ -123,3 +123,6 @@ names a test that does not exist. The last column has the form `tests/<file>.py:
 | 116 | A link planted at the router place file made the runner write outside the company folder | Wave 7 review 2 | tests/test_integrations.py::TestRouterLedger.test_a_linked_place_file_is_refused |
 | 117 | A block with no `agents` key gave its tools and prompt lines to the checker | Wave 7 review 2 | tests/test_integrations.py::TestRouterLedger.test_the_checker_gets_a_block_only_when_named |
 | 118 | An update deleted an owner's own `harness.old/` folder, and a tool cache stopped an update | Wave 7 review 2 | tests/test_update.py::TestUpdate.test_an_owners_own_harness_old_folder_is_never_deleted |
+| 119 | A run could not type `ach` (for example `ach facts extract`): the harness was not on its PATH and no company folder was set | Wave 8 role review | tests/test_integrations.py::TestAchReach.test_a_run_can_type_ach_and_reach_its_company |
+| 120 | An example role file could change after its dry run and still look reviewed | Wave 8 dry runs | tests/test_roles.py::TestRoleFormat.test_an_edited_role_file_needs_a_new_dry_run |
+| 121 | The example stock-sync job wrote to the live store with `autofix = "on"`, against the ops role rule | Wave 8 role review | tests/test_job_failures.py::TestOneOpenTaskPerJob.test_job_failing_many_nights_keeps_one_open_task |

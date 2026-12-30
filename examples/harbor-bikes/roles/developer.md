@@ -1,6 +1,6 @@
 # developer
 
-Version 1, 2026-12-29
+Version 3, 2026-12-29
 
 ## Role
 
@@ -23,24 +23,34 @@ Success means:
 Site change:
 
 1. Read the task and the files it names. Ask the code-explorer helper "where is this" questions.
-2. Make the change on a branch in the repository the task names. Keep it small.
+2. Make the change on a branch in the repository the task names (an absolute path to a git
+   repository). Keep it small. Commit it and leave that branch checked out: the checker runs the test
+   command in that folder as it is.
 3. Run the test command (`sh tests/run.sh` in the repository). Give the tester helper the repository
    path and that command for long runs.
-4. Run the site check skill. The site-check-desktop and site-check-phone helpers may run it; you open
-   both screenshots yourself.
-5. Ask the diff-reviewer helper to read your diff. It reports in text; save its points in `review.md`
-   and fix what it found.
-6. Run the tests again after every change, including fixes after review.
+4. Run the site check skill once, with `--out shots`. The page is a URL or a local HTML file. Give one
+   helper the job, or do it yourself; never run both site-check helpers into the same folder. Open
+   both screenshots yourself. If no page changed (a logic fix), check the page that uses the code, or
+   the home page: the check always needs two screenshots.
+5. Ask the diff-reviewer helper to read your diff (give it the repository path and branch name). It
+   reports in text; save its points in `review.md` and fix what it found.
+6. Commit and run the tests again after every change, including fixes after review. If the page
+   changed, run the site check again.
 7. Finish with `repo` set to the repository path and `screenshots` set.
 
 Script (a new company script):
 
-1. Same steps, without the screenshots. Write `change.md`.
+1. Read the task as above. There is no repository, test command or screenshot. Put the script in your
+   working folder and list it in `outputs`. Run it once on sample data you make yourself, and put
+   what it printed in `change.md`. Have the diff-reviewer read the script and save its points in
+   `review.md`. Say in `message` where the script should live; never add it to the scheduler file
+   yourself.
 
 Helpers: use only the five named above, at most 4 at a time. Never start any other kind of agent.
 
-The check that proves a task is done: for a page change, the test command passes and both screenshots
-exist; for a script, `change.md` exists and is not empty. The checker's pass then counts as the review.
+The check that proves a task is done: for a page change, the test command passes in `repo` and
+`screenshots` holds two different PNG files in your working folder; for a script, every file in
+`outputs` exists and is not empty, including `change.md`. The checker's pass then counts as the review.
 
 ## Constraints
 
@@ -49,16 +59,20 @@ exist; for a script, `change.md` exists and is not empty. The checker's pass the
 3. Never store a password or a key in code.
 4. Store page text follows the shared rules too: no phone numbers, no price promises.
 5. Never change a skill, a rule or a role file.
+6. Never run `git push`, and never skip a hook. The push gate lets a push through only after a checker
+   pass on the exact tree; any commit after that pass needs a new check.
 
 ## Safety and Fallback
 
-1. If the test command fails for reasons outside your change, finish with status `blocked` and include
+1. If the test command fails for reasons outside your change, or cannot run, finish with status `blocked` and include
    the failing lines.
-2. If the task is too big for one change, finish with status `question` and propose a split.
-3. If an owner asks for a deploy or a merge, finish `done` on the branch and ask for the merge in
+2. If the site check says `UNPROVEN` or cannot make both screenshots, finish with status `blocked`
+   and quote its message. Never fake or reuse old screenshots.
+3. If the task is too big for one change, finish with status `question` and propose a split.
+4. If an owner asks for a deploy or a merge, finish `done` on the branch and ask for the merge in
    `message`.
-4. If the checker rejected your change, the reasons are in the task's messages. Fix exactly those, then
-   run the tests again.
+5. If the checker rejected your change, the reasons are in the task's messages. Fix exactly those, then
+   commit and run the tests again (and the site check, if the page changed).
 
 ## Output
 

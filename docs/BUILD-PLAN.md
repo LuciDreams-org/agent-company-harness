@@ -358,13 +358,13 @@ Design checks mapped to tests:
 | 2 | Reject goes back with notes, 3 rounds then a person (same output each round) | `tests/test_checker_loop.py` | 3 |
 | 3 | Fails twice or same output twice: set aside | `tests/test_stuck.py` | 1 |
 | 4 | No fitting check or empty check: not closed | `tests/test_proofs.py` | 1 |
-| 5 | Tool off the list is absent | `tests/real/test_real_run.py` | 8 |
-| 6 | Lead's rules loaded, main rules file not loaded | `tests/real/test_real_run.py` | 8 |
-| 7 | Read-only service cannot send | `tests/test_services.py` (tools line) and `tests/real/test_real_run.py` | 2, 8 |
+| 5 | Tool off the list is absent | `tests/real/test_suite.py` | 8 |
+| 6 | Lead's rules loaded, main rules file not loaded | `tests/real/test_suite.py` | 8 |
+| 7 | Read-only service cannot send | `tests/test_generator.py::TestHeaderAndTools` (tools line) and `tests/real/test_suite.py` (fixture service `harness/testing/fixture_mcp.py`) | 2, 8 |
 | 8 | End record with exit code and duration | `tests/test_records.py` | 1 |
-| 9 | Live site push refused without checker pass for that exact change | `tests/test_push_gate.py` (pass, amended after pass, no pass) | 4 |
-| 10 | Site check saves desktop and phone screenshots | `tests/test_site_check.py` (fake launcher: arguments, file pair) and `tests/browser/test_site_check_browser.py` (real render through `ACH_BROWSER`; without it the suite exits non-zero with `UNPROVEN`, and that line goes into the build status file) | 3, 8 |
-| 11 | Run loads only its tools and its generated rule file | `tests/test_run_folder.py` and `tests/real/test_real_run.py` | 2, 8 |
+| 9 | Live site push refused without checker pass for that exact change | `tests/test_approvals.py::TestPushGate` (pass, amended after pass, no pass, pre-push hook) | 4 |
+| 10 | Site check saves desktop and phone screenshots | `tests/test_site_check.py` (fake launcher: arguments, file pair) and `tests/browser/test_site_check_real.py` (real render through `ACH_BROWSER`; without it the suite exits non-zero with `UNPROVEN`, and that line goes into the build status file) | 3, 8 |
+| 11 | Run loads only its tools and its generated rule file | `tests/test_generator.py::TestRunFolderUsesGeneratedFiles` and `tests/real/test_suite.py` (some Claude Code builds have no Glob or Grep tool; only those two may be missing) | 2, 8 |
 | 12 | Job failing many nights keeps one open task | `tests/test_job_failures.py` | 3 |
 | 13 | Files on disk equal the generator output | `tests/test_generator.py` and check group 5 | 2 |
 | 14 | Role files passed review rounds and a dry run | `tests/test_roles.py`. Default level: log has rounds with reviewer, date, tasks walked and findings. `--final` level (wave 8 and the tagged suite): at least 3 rounds and a dry-run record that matches the current file hash | 2, 8 |
@@ -391,10 +391,10 @@ Other behaviours with their own tests:
 | 9 | Tier 3 kinds refused with no bypass; tier override in the company table | `tests/test_tiers.py` | 4 |
 | 10 | Unanswered approval stays on the "needs you" list, nothing approves itself | `tests/test_report.py` | 6 |
 | 11 | Weekly promote and facts step call the model with no tools; the script writes the files | `tests/test_memory.py`, `tests/test_facts.py` | 5, 6 |
-| 12 | Skill loop limits: 150 characters, 400-character example, 3 skills a night, header untouched, additions only, writes only inside the skills folder | `tests/test_skill_loop.py`, `tests/test_skill_writer.py` | 5 |
-| 13 | Skill usage record and curator scores | `tests/test_skill_curator.py` | 5 |
+| 12 | Skill loop limits: 150 characters, 400-character example, 3 skills a night, header untouched, additions only, writes only inside the skills folder | `tests/test_skill_loop.py`, `tests/test_skill_verify.py` | 5 |
+| 13 | Skill usage record and curator scores | `tests/test_skill_loop.py::TestUsageCuratorDrafts` | 5 |
 | 14 | Conduct notes denied to the graded agent | `tests/test_generator.py` | 5 |
-| 15 | Failed tool call warning before a retry | `tests/test_failed_tools.py` | 5 |
+| 15 | Failed tool call warning before a retry | `tests/test_tool_failures.py` and `tests/real/test_suite.py` (the warning reaches a real agent) | 5 |
 | 16 | Daily plan makes tasks and calls no model | `tests/test_plan.py` | 6 |
 | 17 | Daily report has all 7 parts | `tests/test_report.py` | 6 |
 | 18 | Install: empty folder, existing project with `--into`, refusal cases; update keeps company files and refuses edited harness files; nothing written outside (home folder pointed at an empty folder, parent folder listed before and after) | `tests/test_install.py` | 2, 7 |
@@ -405,7 +405,7 @@ Other behaviours with their own tests:
 | 23 | Monitor-only job failure makes no task, only a report line | `tests/test_job_failures.py`, `tests/test_report.py` | 3, 6 |
 | 24 | The chat post holds the draft text verbatim, not the agent's summary | `tests/test_approvals.py` | 4 |
 | 25 | No rule homed `owner-session` reaches any agent; checker gets shared and checker layers only | `tests/test_generator.py` | 2 |
-| 26 | Company mode passes on real-looking company data; installed copy defaults to it | `tests/test_selfcheck_company.py` | 7 |
+| 26 | Company mode passes on real-looking company data; installed copy defaults to it | `tests/test_update.py::TestCompanyModeOnRealData` and `TestUpdate.test_company_mode_is_the_default_in_the_installed_copy` | 7 |
 | 27 | Go-live guide names checks 7, 9, 10, 11, 14, 18 and 21, and every step has Changes and Undo | `tests/test_golive_doc.py` | 7 |
 | 28 | Every job in the example scheduler file maps to an existing command | `tests/test_company.py` | 2 |
 | 29 | A runs folder with a rules file between it and the company folder's parent is refused (if probe 2 shows parent rules load) | `tests/test_company.py` | 2 |
@@ -439,9 +439,10 @@ Other behaviours with their own tests:
    transcript that the tool list is empty.
 7. Wave 8 suite: one fixture agent with a read tool, a send tool of a read-only service, and one tool left
    off its list, plus marked lead rules. 3 runs per pass cover design checks 5, 6, 7 and 11.
-8. Role file dry runs (design check 14): 7 runs, one per example agent, once. Role files are frozen after
-   their dry run. Any later change to a role file, an accepted proposal included, needs a new dry run and
-   spends a spare run.
+8. Role file dry runs (design check 14): 7 runs, one per example agent, once, through
+   `tests/real/dry_runs.py` (fixture services, fake adapters, the checker reviews the content-writer's real
+   work). Role files are frozen after their dry run. Any later change to a role file, an accepted proposal
+   included, needs a new dry run and spends a spare run; `tests/test_roles.py` fails until it has one.
 9. Budget: 3 probes (not part of a pass), 2 suite passes (6), 7 dry runs, 14 spare. One full pass of suite
    plus dry runs is 10.
 

@@ -1,0 +1,6 @@
+sku,name,use,frame_sizes,price_eur,weight_kg,product_page_url,notes
+HB-CITY-7,Harbor City 7,city bike,S M L,689,14.2,https://store.example.com/products/harbor-city-7,7 gears; rack and mudguards included
+HB-TRAIL-29,Harbor Trail 29,mountain bike,M L XL,1249,13.1,https://store.example.com/products/harbor-trail-29,front suspension 120 mm; tubeless ready
+HB-KIDS-20,Harbor Sprout 20,kids bike,20 inch wheel,329,9.8,https://store.example.com/products/harbor-sprout-20,for riders about 6 to 9 years old
+HB-EL-COMMUTE,Harbor Volt Commute,electric bike,M L,2390,23.5,https://store.example.com/products/harbor-volt-commute,500 Wh battery; range 60 to 100 km
+HB-HELMET-AIR,Air Shell helmet,helmet,S M L,59,0.3,https://store.example.com/products/air-shell-helmet,sizes by head size: S 52-56 cm; M 55-59 cm; L 58-62 cm

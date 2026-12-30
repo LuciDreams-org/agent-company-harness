@@ -144,7 +144,7 @@ managed = true
 criticality = "high"
 timeout = 600
 catchup = true
-autofix = "on"
+autofix = "diagnose-only"  # it writes to the live store: a person applies any fix
 
 [[job]]
 name = "backup-push"

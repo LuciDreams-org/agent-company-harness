@@ -156,7 +156,10 @@ def execute(company: Company, agent: str, run_dir: Path, task_id: str, run_id: s
     env = dict(os.environ)
     env.update(extra_env or {})  # from the integrations that are on; the run's own markers below win
     env.update({"ACH_RUN_ID": run_id, "ACH_TASK_ID": task_id, "ACH_AGENT": agent,
-                "ACH_COMPANY": str(company.root)})
+                "ACH_COMPANY": str(company.root), "ACH_COMPANY_DIR": str(company.root)})
+    # The agent can type `ach ...` (for example `ach facts extract`) and reach this company.
+    harness_bin = str(Path(__file__).resolve().parents[2] / "bin")
+    env["PATH"] = os.pathsep.join([harness_bin, *(p for p in env.get("PATH", "").split(os.pathsep) if p)])
     started = time.monotonic()
     with (run_dir / "prompt.md").open("rb") as stdin, (run_dir / "transcript.jsonl").open("wb") as out, \
             (run_dir / "stderr.txt").open("wb") as err:
