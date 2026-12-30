@@ -635,6 +635,77 @@ class TestApprovalWaitsForTheChecker(ApprovalTest):
         self.assertTrue(requests.is_output(run_dir, "inside.txt", ["./inside.txt"]))
 
 
+COMPANY_CHAT = '''"""A company's own chat adapter, kept in the company folder."""
+import json
+from pathlib import Path
+
+
+class Chat:
+    def post(self, company_root, text):
+        out = Path(company_root) / "state" / "outbox"
+        out.mkdir(parents=True, exist_ok=True)
+        with (out / "company-chat.jsonl").open("a", encoding="utf-8") as f:
+            f.write(json.dumps({"text": text}) + "\\n")
+'''
+COMPANY_SENDER = '''"""Named like a standard library module on purpose: it must not replace it."""
+from pathlib import Path
+
+
+class Sender:
+    def send(self, company_root, approval_id, to, subject, body):
+        (Path(company_root) / "state" / "outbox" / f"{approval_id}.company.eml").write_text(
+            f"To: {', '.join(to)}\\nSubject: {subject}\\n\\n{body}", encoding="utf-8")
+'''
+SHADOW = 'raise SystemExit("a company file replaced a module of the same name")\n'
+
+
+class TestCompanyAdapters(ApprovalTest):
+    """Decision 24: `adapters.<name>` in [adapters] is the company's own file adapters/<name>.py."""
+
+    def test_an_adapter_in_the_company_folder_loads_through_the_command_line(self):
+        (self.company / "adapters").mkdir()
+        (self.company / "adapters" / "mychat.py").write_text(COMPANY_CHAT)
+        (self.company / "adapters" / "json.py").write_text(COMPANY_SENDER)
+        for name in ("json.py", "records.py", "proofs.py", "adapters.py"):  # never on the import path
+            (self.company / name).write_text(SHADOW)
+        table = self.company / "company.toml"
+        table.write_text(table.read_text()
+                         .replace('chat = "harness.testing.fakes:FakeChat"', 'chat = "adapters.mychat:Chat"')
+                         .replace('sender = "harness.testing.fakes:OutboxSender"', 'sender = "adapters.json:Sender"'))
+        self.ach("gen")
+        self.file_one()  # the runner posts the request through the company's chat adapter
+        [approval] = self.approvals()
+        self.ach("approve", approval["id"])  # the company's sender, named like the json module
+        sent = self.company / "state" / "outbox" / f"{approval['id']}.company.eml"
+        self.assertEqual(sent.read_text(), EMAIL)
+        self.ach("report", "daily")
+        posts = [json.loads(ln)["text"] for ln in
+                 (self.company / "state" / "outbox" / "company-chat.jsonl").read_text().splitlines()]
+        self.assertTrue(any(f"Approval request {approval['id']}" in p for p in posts))
+        self.assertTrue(any(p.startswith("# Daily report") for p in posts))
+        self.assertFalse((self.company / "state" / "outbox" / "chat.jsonl").exists())
+        settings = json.loads((self.company / "generated" / "agents" / "support-inbox" / "settings.json").read_text())
+        self.assertIn("Edit(/${COMPANY}/adapters/**)", settings["permissions"]["deny"])  # agents cannot change it
+
+    def test_a_company_adapter_cannot_reach_outside_its_folder_or_replace_a_module(self):
+        from harness import proofs
+
+        (self.company / "adapters").mkdir()
+        (self.company / "adapters" / "json.py").write_text(COMPANY_SENDER)
+        outside = self.company.parent / "evil.py"
+        outside.write_text(SHADOW)
+        (self.company / "adapters" / "link.py").symlink_to(outside)
+        module = proofs.import_adapter_module("adapters.json", self.company)
+        import json as real_json
+
+        self.assertTrue(hasattr(real_json, "dumps"))
+        self.assertTrue(hasattr(module, "Sender"))
+        self.assertTrue(module.__name__.startswith("ach_company_adapters."))
+        for bad in ("adapters.link", "adapters.../evil", "adapters.sub.mod", "adapters.Missing"):
+            with self.subTest(bad=bad), self.assertRaises(ImportError):
+                proofs.import_adapter_module(bad, self.company)
+
+
 class TestPushGate(ApprovalTest):
     def repo(self):
         repo = self.company.parent / "site"

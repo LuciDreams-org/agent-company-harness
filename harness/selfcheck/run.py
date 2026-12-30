@@ -2,6 +2,7 @@
 
 Usage: bin/ach-check            default groups, no model call (company mode in an installed copy)
        bin/ach-check --company <folder>  company mode: table, generated files, role files, manifest
+       bin/ach-check --company <folder> --skip-runs-dir  the same, without the runs folder check
        bin/ach-check --real     tagged real-run suite (needs ACH_REAL_RUNS=1)
        bin/ach-check --browser  tagged browser suite (needs Playwright)
 """
@@ -99,18 +100,27 @@ def installed() -> bool:
     return (ROOT / "MANIFEST.json").is_file() and not (ROOT / "tests").is_dir()
 
 
-def company_groups(company: Path) -> list[tuple[str, Callable[[], tuple[bool, str]]]]:
-    """Company mode (plan section 4): the company's own data is real, so there is no privacy lint, bug
-    catalog or sources group; the installed harness is checked against its manifest."""
+SKIPPED_RUNS_DIR = ("runs folder check skipped (--skip-runs-dir): real runs in this folder load the rules "
+                    "files above it")
 
-    def ach(*args: str) -> Callable[[], tuple[bool, str]]:
+
+def company_groups(company: Path, *, skip_runs_dir: bool = False) -> list[tuple[str, Callable[[], tuple[bool, str]]]]:
+    """Company mode (plan section 4): the company's own data is real, so there is no privacy lint, bug
+    catalog or sources group; the installed harness is checked against its manifest. `skip_runs_dir` is
+    passed on to `ach company check`, for a folder that sits under a rules file while it is built and tried;
+    the group's line then says so. The default is strict."""
+
+    def ach(*args: str, said: str = "ok") -> Callable[[], tuple[bool, str]]:
         def run() -> tuple[bool, str]:
             proc = subprocess.run([sys.executable, str(ROOT / "bin" / "ach"), *args, "--company", str(company)],
                                   cwd=company, env=_tmp_env_for(company), capture_output=True, text=True)
             if proc.returncode != 0:
                 return False, f"ach {' '.join(args)} failed:\n{proc.stdout}{proc.stderr}"
-            return True, "ok"
+            return True, said
         return run
+
+    table = (ach("company", "check", "--skip-runs-dir", said=f"ok; {SKIPPED_RUNS_DIR}") if skip_runs_dir
+             else ach("company", "check"))
 
     def manifest() -> tuple[bool, str]:
         harness_copy = company / "harness"
@@ -122,7 +132,7 @@ def company_groups(company: Path) -> list[tuple[str, Callable[[], tuple[bool, st
             return False, str(exc)
         return (False, "\n".join(changes)) if changes else (True, "every harness file matches its manifest")
 
-    return [("company table", ach("company", "check")), ("generated files", ach("gen", "--check")),
+    return [("company table", table), ("generated files", ach("gen", "--check")),
             ("role files", ach("roles", "check")), ("harness manifest", manifest)]
 
 
@@ -142,7 +152,14 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--browser", action="store_true", help="run the tagged browser suite")
     parser.add_argument("--company", type=Path,
                         help="company mode for this company folder (the default in an installed copy)")
+    parser.add_argument("--skip-runs-dir", action="store_true",
+                        help="company mode only: skip the runs folder check (for a folder under a rules file "
+                             "while it is built and tried; real runs there load those rules files)")
     args = parser.parse_args(argv)
+    company_mode = bool(args.company or installed())
+    if args.skip_runs_dir and not company_mode:
+        print("ach-check: --skip-runs-dir is for company mode only", file=sys.stderr)
+        return 1
 
     if (args.real or args.browser) and (args.company or installed()):
         print("ach-check: the real-run and browser suites run from a checkout of the harness repository, "
@@ -153,7 +170,7 @@ def main(argv: list[str] | None = None) -> int:
         if not (company / "company.toml").is_file():
             print(f"ach-check: {company} has no company.toml", file=sys.stderr)
             return 1
-        groups = company_groups(company)
+        groups = company_groups(company, skip_runs_dir=args.skip_runs_dir)
     elif args.real:
         groups = [("real-run suite", lambda: _unittest("tests/real", {"ACH_SUITE": "real"}))]
     elif args.browser:

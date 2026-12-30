@@ -17,7 +17,6 @@
 from __future__ import annotations
 
 import hashlib
-import importlib
 import os
 import stat
 import unicodedata
@@ -28,7 +27,7 @@ from harness.approvals import tiers
 from harness.board import reach
 from harness.board import tasks as board
 from harness.company.table import Company
-from harness.proofs import load_adapter
+from harness.proofs import import_adapter_module, load_adapter
 
 MAX_DRAFT_BYTES = 100_000
 MAX_POST_CHARS = 4000  # a chat post an owner can read in full, untruncated
@@ -69,7 +68,7 @@ def _program_module(company: Company, kind: str):
     spec = company.adapters.get(kind, "")
     module_name = spec.partition(":")[0]
     try:
-        return importlib.import_module(module_name)
+        return import_adapter_module(module_name, company.root)
     except ImportError as exc:
         raise ApprovalError(f"program for {kind} cannot be loaded: {exc}") from exc
 

@@ -92,7 +92,9 @@ made up.
    The company table is described in `docs/COMPANY-TABLE.md` of this checkout.
 2. Update later from a newer checkout: `bin/ach-update <company folder>`. It prints what the company must do
    for each newer version (from `CHANGELOG.md`) and any install file the company lacks. Do that, then run
-   `harness/bin/ach gen` and `harness/bin/ach-check` from the company folder.
+   `harness/bin/ach gen` and `harness/bin/ach-check` from the company folder. While a company folder still
+   sits under a rules file (being built and tried), `harness/bin/ach-check --skip-runs-dir` skips the runs
+   folder check and says so; real runs there load those rules files.
 3. Go live step by step, each step with its undo: `docs/GO-LIVE.md`.
 4. Check this repository: `bin/ach-check` (no model calls).
 5. Tagged suites, never in the default check:

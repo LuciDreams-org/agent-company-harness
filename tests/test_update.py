@@ -194,6 +194,28 @@ class TestCompanyModeOnRealData(unittest.TestCase):
         for group in ("generated files", "role files", "harness manifest"):
             self.assertIn(f"[PASS] {group}", out)
 
+    def test_company_mode_can_skip_the_runs_folder_check_and_says_so(self):
+        """A company folder under a rules file fails the strict check; with --skip-runs-dir it passes, and
+        one plain line says what was skipped and why it matters."""
+        base = ROOT / ".tmp" / "company-mode"  # inside this project: its rules files sit above the folder
+        base.mkdir(parents=True, exist_ok=True)
+        company = Path(tempfile.mkdtemp(dir=base)) / "harbor-bikes"
+        shutil.copytree(EXAMPLE, company, ignore=shutil.ignore_patterns("state", "runs"))
+        env = dict(os.environ)
+        env.pop("ACH_COMPANY_DIR", None)
+        strict = run(ROOT / "bin" / "ach-check", "--company", company, env=env)
+        self.assertEqual(strict.returncode, 1)
+        self.assertIn("[FAIL] company table", strict.stdout)
+        self.assertIn("runs_dir", strict.stdout)
+        relaxed = run(ROOT / "bin" / "ach-check", "--company", company, "--skip-runs-dir", env=env)
+        self.assertEqual(relaxed.returncode, 0, relaxed.stdout + relaxed.stderr)
+        line = next(ln for ln in relaxed.stdout.splitlines() if ln.startswith("[PASS] company table"))
+        self.assertIn("runs folder check skipped (--skip-runs-dir): real runs in this folder load the rules "
+                      "files above it", line)
+        refused = run(ROOT / "bin" / "ach-check", "--skip-runs-dir", env=env)  # not company mode
+        self.assertEqual(refused.returncode, 1)
+        self.assertIn("company mode only", refused.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()

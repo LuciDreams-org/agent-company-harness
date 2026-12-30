@@ -4,6 +4,16 @@ One section per version, newest first. `bin/ach-update` prints the "Must do" lin
 installed one, up to the new one. The version in `harness/VERSION` goes up with every pushed change that a
 company must act on.
 
+## 0.3.0 (2026-12-30)
+
+Changed:
+- `harness/bin/ach-check` in company mode takes `--skip-runs-dir` and passes it on to the company check; its line then says the runs folder check was skipped and that real runs in the folder load the rules files above it. The default stays strict.
+- A company's own adapter can live in the company folder: the file `adapters/<name>.py`, named `adapters.<name>:<attribute>` in `[adapters]`. It is loaded by its path and can never replace a harness or standard library module.
+
+Must do:
+- If you wrapped `ach-check` to skip the runs folder check, drop the wrapper and use `harness/bin/ach-check --skip-runs-dir`.
+- If you wrapped `ach` calls to put company adapter modules on the import path, move each adapter to `adapters/<name>.py` in the company folder, name it `adapters.<name>:<attribute>` in `[adapters]`, and drop the wrapper.
+
 ## 0.2.0 (2026-12-30)
 
 Changed:

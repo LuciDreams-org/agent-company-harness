@@ -6,11 +6,14 @@ Company command checks (`command:<path>` in an agent's checks) use exit codes 0,
 
 from __future__ import annotations
 
+import hashlib
 import http.client
 import importlib
+import importlib.util
 import json
 import re
 import subprocess
+import sys
 import urllib.request
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -97,13 +100,60 @@ def run_command_check(command: list[str], ctx: CheckContext) -> str:
     return {0: PASS, 3: EMPTY}.get(proc.returncode, FAIL)
 
 
-def load_adapter(spec: str) -> object:
+COMPANY_PREFIX = "adapters."  # `adapters.<name>` is the company's own file `<company>/adapters/<name>.py`
+COMPANY_PACKAGE = "ach_company_adapters"  # where a company module is registered: a name nothing else uses
+_company_root: Path | None = None
+
+
+def use_company(root: Path) -> None:
+    """Called when the company table is loaded: `adapters.<name>` modules come from this folder from now on."""
+    global _company_root
+    _company_root = Path(root).resolve()
+
+
+def import_adapter_module(module_name: str, company_root: Path | None = None) -> object:
+    """Import the module of an adapter spec.
+
+    `adapters.<name>` is the company's own adapter: the file `<company>/adapters/<name>.py`, loaded by its
+    path and registered as `ach_company_adapters.<name>`. The company folder is never put on the import
+    path, so a company file can never replace a harness module or a standard library module of the same
+    name, and one company's module never meets another's. Any other name is a normal import (the harness,
+    the standard library, installed packages)."""
+    if not module_name.startswith(COMPANY_PREFIX):
+        return importlib.import_module(module_name)
+    name = module_name[len(COMPANY_PREFIX):]
+    root = Path(company_root).resolve() if company_root else _company_root
+    if root is None:
+        raise ImportError(f"{module_name}: no company folder is known yet")
+    if not re.fullmatch(r"[a-z_][a-z0-9_]*", name):
+        raise ImportError(f"{module_name}: a company adapter is one file, adapters/<lower_case_name>.py")
+    folder = (root / "adapters").resolve()
+    path = folder / f"{name}.py"
+    if folder.is_symlink() or path.is_symlink() or not path.is_file() or not path.resolve().is_relative_to(root):
+        raise ImportError(f"{module_name}: no file adapters/{name}.py in {root} (links are refused)")
+    key = f"{COMPANY_PACKAGE}.{hashlib.sha256(str(root).encode()).hexdigest()[:12]}.{name}"
+    if key in sys.modules:
+        return sys.modules[key]
+    spec = importlib.util.spec_from_file_location(key, path)
+    if spec is None or spec.loader is None:
+        raise ImportError(f"{module_name}: {path} cannot be loaded")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[key] = module
+    try:
+        spec.loader.exec_module(module)
+    except BaseException:
+        del sys.modules[key]
+        raise
+    return module
+
+
+def load_adapter(spec: str, company_root: Path | None = None) -> object:
     """`module:attribute` from the company table's [adapters]. A class is made into an object."""
     module_name, _, attribute = spec.partition(":")
     if not module_name or not attribute:
         raise ProofError(f"adapter must be module:attribute, not {spec!r}")
     try:
-        found = getattr(importlib.import_module(module_name), attribute)
+        found = getattr(import_adapter_module(module_name, company_root), attribute)
     except (ImportError, AttributeError) as exc:
         raise ProofError(f"adapter {spec} cannot be loaded: {exc}") from exc
     return found() if isinstance(found, type) else found
