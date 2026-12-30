@@ -502,3 +502,25 @@ Some agents may answer some approval requests for other agents. Without a row in
 **Visible.** Every agent answer is an `approval` record with who, what and the reason (`docs/RECORDS.md`). The chat line names the approver agent, and so does the line when the action is carried out. Part 11 of the daily report lists what approver agents approved, denied or sent to an owner, and each owner answer that overruled one.
 
 **Scores.** An owner answer that overrules an approver agent's answer is a drain on that agent's trust score (`approval_overruled`). For the maker, the owner's answer counts, not the overruled one. Scores stay information only: a low score takes no approver row away; the owners do that in the table.
+
+## 18. Lead agents
+
+A lead agent is an agent with `leads = [...]` in its `[[agent]]` row: the agents it hands parts to (`docs/COMPANY-TABLE.md`, section 4). It is not the `[[lead]]` layer of rules, which stays as it is. An owner hands it a task. The flow is in `harness/leads/flow.py`.
+
+1. **Delegate.** The lead's first run names 1 to 5 `parts`, each for an agent it leads, with a title, a body and a kind. They are filed under its task. Its task then waits; the tick does not take it.
+2. **Parts work.** Each part runs like any task: its maker, its check, the checker when the kind needs it. A part's question goes to the lead first, not to a person; a part's fourth question goes to a person.
+3. **Review.** When no part is still being worked on, the lead runs again. It sees each finished part (goal, output files, the checker's verdict) and each question, all quoted as data. It answers each part with accept, or send back with notes. A send back reopens the part with the notes as messages and withdraws its waiting approval requests; the third send back of a part goes to a person, the same cap as the checker's rounds. It answers each question, or sends it on to a person.
+4. **Report.** When every part is accepted, the lead's task is done and its summary goes to the owners in chat. A part a person must look at keeps the lead waiting; if every part was stopped, a person decides, and a task reopened with no part left is delegated again. A review answers only what its prompt listed. A lead's result that files `new_tasks` or `approval_requests` fails the round, and the lead never sees a part's output file that links out of the part's run folder.
+
+**Who looks at a piece of work, in order.** No other review is added.
+
+| # | Who | When |
+|---|---|---|
+| 1 | The maker | Always: it does the work and its check proves it is there. |
+| 2 | The checker | When the kind needs review (`needs_review`, or a publishing kind). |
+| 3 | The lead agent | When the work is a part of a lead agent's task. |
+| 4 | An owner, or an approver agent | When the work files an approval request (a kind in tier 2). A part's request can be approved only after its lead accepted the part. |
+
+**Limits.** A lead does none of the parts: a part for the lead itself, or for an agent it does not lead, fails the run. A lead starts no helpers and is not led itself (one level). Each agent has at most one lead agent. A lead files no approval requests of its own; an approver row with `agent = "lead"` (section 17) lets each lead answer the requests of its own agents only, after it accepted the part. Filing a part is not working on it, so the lead may approve it; every other limit of section 17 holds, and a lead's own requests go to the owners.
+
+**Visible.** Every step is a `lead` record (`delegated`, `accepted`, `sent_back`, `answered`, `sent_on`, `reported`; a part's question is `asked`). Part 12 of the daily report lists them, with one count line per lead.

@@ -14,7 +14,7 @@ CLOSED_STATES = ("done", "stopped")
 # Fields a caller may change with update(). State changes go through set_state().
 UPDATABLE = frozenset({
     "title", "body", "agent", "kind", "priority", "due", "check_name", "needs_review", "review_round",
-    "fail_count", "same_output_count", "last_output_hash", "brief_score",
+    "fail_count", "same_output_count", "last_output_hash", "brief_score", "lead_step", "lead_round",
 })
 
 

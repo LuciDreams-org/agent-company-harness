@@ -14,6 +14,7 @@ from harness import proofs, records
 from harness.board import db
 from harness.board import tasks as board
 from harness.company.table import load
+from harness.leads import flow as leads
 from harness.runner import run
 
 BIN_ACH = Path(__file__).resolve().parents[2] / "bin" / "ach"
@@ -21,6 +22,7 @@ BIN_ACH = Path(__file__).resolve().parents[2] / "bin" / "ach"
 
 def claim(company_root: Path) -> list[tuple[str, bool]]:
     """Take every open task for a roster agent and every task waiting for review. Returns (id, checker).
+    A lead agent's task waiting for its parts, and a part waiting for its lead's answer, are not taken.
 
     Hand-off tasks (`project:<folder>`) are never taken: they are not run by an agent here.
     """
@@ -28,7 +30,10 @@ def claim(company_root: Path) -> list[tuple[str, bool]]:
     conn = db.connect(company.root)
     claimed = []
     try:
+        leads.wake(conn, company)  # a lead task whose parts are ready goes back to its lead
         for task in board.list_tasks(conn, states=("open",)):
+            if task["lead_step"] in ("waiting", "question"):  # waits for its parts, or for its lead's answer
+                continue
             if task["agent"] in company.agents and board.take(conn, task["id"], from_state="open", to_state="taken"):
                 claimed.append((task["id"], False))
         for task in board.list_tasks(conn, states=("review",)):

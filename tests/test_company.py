@@ -26,7 +26,8 @@ class TestCompanyTable(unittest.TestCase):
 
     def test_example_loads(self):
         company = load(EXAMPLE)
-        self.assertEqual(len(company.agents), 7)
+        self.assertEqual(len(company.agents), 8)
+        self.assertEqual(company.agents["marketing-lead"].leads, ("content-writer", "social"))
         self.assertEqual(company.agents["checker"].lead, "owner-session")
 
     def test_agent_name_that_leaves_the_folder_is_refused(self):

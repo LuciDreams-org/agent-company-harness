@@ -13,9 +13,15 @@ Changed:
 - An agent's approve waits `wait_minutes` (default 10) before it is carried out, and an owner's deny wins until then. An owner may also approve what an agent denied. `agent_approval = false` takes back every agent approve not carried out.
 - The chat posts name the approver agent; every answer is an `approval` record with the reason; the daily report has 11 parts (new: what approver agents approved and denied); `ach approve list` shows "approved by agent <name>".
 - An owner answer that overrules an approver agent is a drain on that agent's trust score (`approval_overruled`, weight -2.0).
-- The board's approvals table gets three columns (`agent_step`, `agent_reason`, `agent_started_at`), added on first open.
+- The board's approvals table gets four columns (`agent_step`, `agent_reason`, `agent_started_at`, `agent_carry_out_after`), added on first open.
+- Lead agents (`docs/DESIGN.md` section 18): an agent with `leads = [...]` splits an owner's task into 1 to 5 parts for the agents it leads, reviews each finished part (accept, or send back with notes; the third send back goes to a person), answers their questions or sends them on, and reports one result in chat when every part is accepted. It does none of the parts. A part's approval request waits for its lead to accept the part.
+- An approver row may name `agent = "lead"`: each lead agent answers the requests of its own agents only.
+- Every lead step is a `lead` record; the daily report has 12 parts (new: what lead agents delegated, accepted and sent back).
+- The board's tasks table gets two columns (`lead_step`, `lead_round`), added on first open.
+- The example company has a lead agent, `marketing-lead`, which leads `content-writer` and `social`.
 
 Must do:
+- Nothing for lead agents unless you add one. To add one, give it a role file, a review log and a kind of its own (see `examples/harbor-bikes`), then run `ach gen`.
 - Add the new `agent-approvals` job of `examples/blank/jobs.toml` (`harness/bin/ach approve agents`, every 5 minutes) to your `jobs.toml` and your scheduler. With agent approval off it changes nothing.
 - Before you turn agent approval on, read `docs/GO-LIVE.md` section 7: hand over low-risk kinds that are easy to undo first, and keep the rest with the owners.
 - A company `scores.toml` that lists every weight may add `approval_overruled`; without it the default (-2.0) is used.

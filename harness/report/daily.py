@@ -13,11 +13,12 @@
 | 9 | Cost per agent, the total, and the three most costly tasks; each figure marked reported, worked out or unknown | `run_end`, `model_call` and `facts` records with usage (`harness/cost`) |
 | 10 | Agents whose trust score fell, with the reason lines (worked out by rule, information only) | `score` records of type `trust` |
 | 11 | What approver agents approved, denied or sent to an owner, with the reason, and owner answers that overruled them | `approval` records with `agent_decision` or `overrules` |
+| 12 | What each lead agent delegated, accepted, sent back, answered and reported, with one count line per lead | `lead` records |
 
 The report ends with one line saying where the owner page is (`ach page`); the report writes the page first.
 A page that cannot be written is said on that line and does not stop the report.
 
-**Window.** Parts 2, 3, 5, 6, 7, 8, 9, 10 and 11 hold every record after the last delivered report, counted by place in
+**Window.** Parts 2, 3, 5, 6, 7, 8, 9, 10, 11 and 12 hold every record after the last delivered report, counted by place in
 the record files (file and line), so records made in the same second as a report are neither lost nor
 shown twice. The first report holds the last 24 hours. Parts 1 and 4 are the state now.
 
@@ -61,7 +62,8 @@ NOTE_LAYERS = ("log", "short", "shared", "skill", "conduct")
 WHO = "job:daily-report"
 TITLES = ("Needs you", "Failed jobs", "Runs", "Changed agent and skill files", "New notes and skill updates",
           "Routing", "Updates that failed their check", "Approval requests refused or withdrawn", "Cost",
-          "Trust scores that fell", "What approver agents approved and denied")
+          "Trust scores that fell", "What approver agents approved and denied",
+          "What lead agents delegated, accepted and sent back")
 TOP_TASKS = 3
 
 
@@ -305,6 +307,26 @@ def agent_answers(found: list[dict]) -> list[str]:
     return lines
 
 
+LEAD_STEPS = ("delegated", "accepted", "sent_back", "answered", "sent_on", "reported")
+
+
+def lead_work(found: list[dict]) -> list[str]:
+    """What each lead agent delegated, accepted, sent back, answered and reported in the window, with one
+    count line per lead first (design section 18)."""
+    counts: dict[str, Counter] = {}
+    lines = []
+    for r in _of(found, "lead"):
+        step = (r.get("detail") or {}).get("step") if isinstance(r.get("detail"), dict) else None
+        if step not in LEAD_STEPS:
+            continue
+        counts.setdefault(str(r.get("who", "?")), Counter())[step] += 1
+        lines.append(f"{r['ts']} {r.get('who', '?')} (task {r.get('task_id') or '?'}): {r['what']}")
+    head = [f"lead {who}: delegated {c['delegated']}, accepted {c['accepted']}, sent back {c['sent_back']}, "
+            f"answered {c['answered']}, sent on {c['sent_on']}, reported {c['reported']}"
+            for who, c in sorted(counts.items())]
+    return head + lines
+
+
 @dataclass
 class Report:
     head: str
@@ -343,7 +365,7 @@ def build(company: Company, now: datetime | None = None) -> Report:
         lambda: needs_you(company, now), lambda: failed_jobs(win.found), lambda: runs(win.found), changes,
         lambda: notes_and_updates(win.found), lambda: routing(win.found), lambda: failed_checks(win.found),
         lambda: refused_requests(win.found), lambda: costs(company, win.found), lambda: trust_fell(win.found),
-        lambda: agent_answers(win.found)]
+        lambda: agent_answers(win.found), lambda: lead_work(win.found)]
     parts, broken = [], []
     for title, make in zip(TITLES, makers, strict=True):
         try:

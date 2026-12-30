@@ -134,6 +134,15 @@ answer any request, and an owner's deny wins until the action is carried out. No
 request, and an approver's own requests always go to the owners. Rules: `docs/DESIGN.md` section 17.
 What to hand over first: `docs/GO-LIVE.md` section 7.
 
+## Lead agents
+
+A lead agent takes one owner task, splits it into parts for the agents it leads, reviews each part
+(accept, or send back with notes), answers their questions, and reports one result in chat. It does none
+of the parts itself. Give an agent `leads = ["agent-a", "agent-b"]` in `company.toml`; the example
+company's `marketing-lead` leads the content writer and the social agent. Who looks at a piece of work,
+and in what order, is one small table in `docs/DESIGN.md` section 18. An approver row with
+`agent = "lead"` lets each lead answer the approval requests of its own agents.
+
 Decisions taken where the design left a choice are in `docs/DECISIONS.md`.
 
 License: MIT. Parts are adapted from the SDD harness with its maintainer's permission: see `NOTICE`.

@@ -183,3 +183,8 @@ Steps:
    owner's deny wins while the action is not carried out.
 5. Undo: `agent_approval = false` turns every row off at once. An agent's approval that is not carried
    out yet then goes back to the owners on the next pass.
+
+**Lead agents.** A lead agent (`docs/DESIGN.md`, section 18) needs no job of its own: the runner tick
+takes its task back when its parts are ready. Before you hand it real work, give it three review rounds
+and a dry run like any agent (`harness/bin/ach roles check --final`). A lead as approver
+(`agent = "lead"`) follows the steps above; it answers a part's request only after it accepted the part.

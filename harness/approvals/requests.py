@@ -82,8 +82,8 @@ def draft_lines(company: Company, kind: str, draft: str) -> list[str]:
 
 
 def post_text(company: Company, approval_id: str, kind: str, agent: str, task_id: str, draft: str, digest: str,
-              summary: str, held: bool = False) -> str:
-    answer =(f"This request is {WAITING}: `approve {approval_id}` works only after the checker passes it "
+              summary: str, held: bool = False, lead: str = "") -> str:
+    answer = (f"This request is {WAITING}: `approve {approval_id}` works only after the checker passes it "
               f"(a chat line says so). `deny {approval_id}` works now." if held
               else f"Reply `approve {approval_id}` or `deny {approval_id}`.")
     # Every draft line carries a "| " prefix, so draft text can never pose as the lines around it.
@@ -94,6 +94,9 @@ def post_text(company: Company, approval_id: str, kind: str, agent: str, task_id
     first = ([f"Approver agent {row.agent} may answer this first. An owner may answer at any time, and an "
               "owner's answer wins while the action is not carried out."]
              if row and not company.is_approver(agent) else [])
+    if lead:
+        first.insert(0, f"This is a part of a task of lead agent {lead}: it can be approved only after {lead} "
+                        "accepts the part (a chat line says so).")
     return "\n".join([
         f"Approval request {approval_id}: {kind}, from {agent} (task {task_id})",
         "Exactly what will be done (each line starts with |):",
@@ -188,7 +191,8 @@ def file_request(conn, company: Company, task: dict, agent: str, run_dir: Path, 
     held = bool(task["needs_review"])
 
     approval_id = board.new_id("a")
-    text = post_text(company, approval_id, kind, agent, task["id"], draft, digest, summary, held)
+    text = post_text(company, approval_id, kind, agent, task["id"], draft, digest, summary, held,
+                     waiting_for_lead(conn, company, task["id"]))
     if len(text) > MAX_POST_CHARS:
         raise ApprovalError(f"the chat post would be {len(text)} characters; at most {MAX_POST_CHARS}, so an owner "
                             "sees all of it")
@@ -454,6 +458,10 @@ def decide(conn, company: Company, approval_id: str, *, who: str, approve: bool)
     if current["review"] == "withdrawn":
         why = (current["refusal"] or "withdrawn").removeprefix("withdrawn: ")
         raise ApprovalError(f"request {approval_id} is withdrawn: {why}")
+    lead = waiting_for_lead(conn, company, current["task_id"])
+    if approve and lead:
+        raise ApprovalError(f"request {approval_id} waits for lead {lead} to accept its part: it can be approved "
+                            "after that (a chat line says so)")
     agent = approver_of(current)
     from_state, from_by = "pending", current["decided_by"] or ""
     if agent and current["state"] in ("approved", "denied") and not (current["state"] == "denied" and not approve):
@@ -476,6 +484,14 @@ def decide(conn, company: Company, approval_id: str, *, who: str, approve: bool)
     records.write(company.root, "approval", who=who, what=f"{state} {approval['kind']}", task_id=approval["task_id"],
                   ended=state, detail=detail)
     return perform(conn, company, approval_id, who=who) if approve else approval
+
+
+def waiting_for_lead(conn, company: Company, task_id: str) -> str:
+    """The lead agent's name while the request's task is a part its lead has not accepted (design 18)."""
+    # Imported here: the leads flow files tasks through modules that load this one.
+    from harness.leads import flow
+
+    return flow.waiting_for_lead(conn, company, task_id)
 
 
 def perform(conn, company: Company, approval_id: str, *, who: str) -> dict:

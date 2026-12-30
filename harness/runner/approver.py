@@ -26,27 +26,9 @@ from harness.board import tasks as board
 from harness.company.table import Approver, Company, load
 from harness.integrations import config as integrations
 from harness.runner import prompt as prompts
-from harness.runner import run, transcript
+from harness.runner import review, run, transcript
 
 MAX_PER_PASS = 5
-
-
-def verdict_lines(company: Company, task_id: str) -> list[str]:
-    """The checker's latest verdict on the task and its reasons, as the records hold them."""
-    latest: dict | None = None
-    reasons: dict[str, list[str]] = {}
-    for r in records.read(company.root, task_id=task_id):
-        if r.get("who") != "checker":
-            continue
-        if r.get("kind") == "verdict":
-            latest = r
-        elif r.get("kind") == "message" and str(r.get("what", "")).startswith("rejected: "):
-            reasons.setdefault(str(r.get("run_id", "")), []).append(str(r["what"]))
-    if latest is None:
-        return []
-    detail = latest.get("detail") if isinstance(latest.get("detail"), dict) else {}
-    lines = [f"round {detail.get('round', '?')}: {latest.get('what', '')}"]
-    return lines + reasons.get(str(latest.get("run_id", "")), [])
 
 
 class NoAnswer(Exception):
@@ -80,7 +62,7 @@ def answer(conn, company: Company, approval: dict, row: Approver) -> str:
     lines = requests.draft_lines(company, approval["kind"], data.decode("utf-8"))
     text = prompts.build_approver(company.root, row.agent, closed=board.last_closed(conn, row.agent), task=task,
                                   approval=approval, draft_lines=lines,
-                                  verdict_lines=verdict_lines(company, task["id"]))
+                                  verdict_lines=review.verdict_lines(company, task["id"]))
     run_id = board.new_id("r")
     extra = integrations.for_run(company, row.agent)
     run_dir = run.prepare_run_dir(company, row.agent, run_id, text, extra)

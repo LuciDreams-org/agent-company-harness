@@ -1,6 +1,6 @@
 """Dry runs: one real `claude -p` run per example agent, on a copy of examples/harbor-bikes, nothing sent.
 
-Usage: ACH_REAL_RUNS=1 python3 -m tests.real.dry_runs [agent ...]   (default: all seven, in table order)
+Usage: ACH_REAL_RUNS=1 python3 -m tests.real.dry_runs [agent ...]   (default: all eight, in table order)
 
 Each run is counted by tests/real/budget.py before it starts. The copy lives under `.tmp/real/`. Every
 service is replaced by harness/testing/fixture_mcp.py with made-up answers, the outbound adapters are the
@@ -17,6 +17,7 @@ content-writer runs first.
 | 5 | finance | weekly margin note | done |
 | 6 | ops | a failed diagnose-only job | done, or the agent's own question to a person |
 | 7 | developer | a small report script | waiting for the checker |
+| 8 | marketing-lead | a campaign of a guide and a post | waiting for the parts it filed, all for agents it leads |
 
 A run also fails when any fixture service logged a call to a tool that is not one of the agent's own.
 It prints one line per agent, `Dry run: <sha256 of the role file> <run id> pass|fail`, plus the reason;
@@ -92,6 +93,10 @@ TASKS = [
     ("developer", "script", "Script: products out of stock",
      "Write scripts/out-of-stock.sh: it prints each product and shop with zero stock in exports/stock.csv, one "
      "per line, and exits 0.", ("review",)),
+    ("marketing-lead", "campaign", "Campaign: helmet sale week",
+     "A helmet sale week for the harbor-street shop: a short care guide for the Air Shell helmet "
+     "(HB-HELMET-AIR in exports/catalog.csv) and one post for the harbor-street account about the helmet sale "
+     "in exports/sales.csv.", ("open",)),  # open: waiting for the parts it filed (checked below)
 ]
 
 
@@ -167,6 +172,16 @@ def dry_run(company: Path, logs: dict[str, Path], spec: tuple, guide_task: str) 
         return outcome.run_id, "fail", f"ended {outcome.state}: {outcome.reason}"
     if outcome.state == "needs_person" and not outcome.reason.startswith("agent question"):
         return outcome.run_id, "fail", f"sent to a person by the runner: {outcome.reason}"
+    if agent == "marketing-lead":
+        conn = db.connect(company)
+        try:
+            step = board.get(conn, task_id)["lead_step"]
+            filed = [(t["agent"], t["kind"]) for t in board.list_tasks(conn) if t["parent_id"] == task_id]
+        finally:
+            conn.close()
+        if step != "waiting" or not filed or any(a not in ("content-writer", "social") for a, _ in filed):
+            return outcome.run_id, "fail", f"the lead filed no usable parts: step {step!r}, parts {filed}"
+        return outcome.run_id, "pass", f"delegated {filed}"
     return outcome.run_id, "pass", f"ended {outcome.state}: {outcome.reason}"
 
 

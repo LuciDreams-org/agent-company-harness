@@ -29,6 +29,7 @@ from harness.generator import build
 from harness.generator.build import PLACEHOLDER
 from harness.integrations import config as integrations
 from harness.integrations import routing
+from harness.leads import flow as leads
 from harness.memory import failures, notes
 from harness.runner import prompt as prompts
 from harness.runner import review, transcript
@@ -305,6 +306,10 @@ def finish_maker(conn, company: Company, task: dict, run_id: str, run_dir: Path,
     _record_messages_and_notes(company, task, task["agent"], run_id, result)
     if result["status"] in ("question", "blocked"):
         detail = result.get("message") or result.get("summary") or "no detail"
+        if result["status"] == "question":  # a part's question goes to its lead first (design section 18)
+            asked = leads.on_question(conn, company, task, run_id, detail)
+            if asked:
+                return asked
         return _move(conn, company, task, "needs_person", f"agent {result['status']}: {detail}", run_id)
 
     # Same output: the first run sets the hash; each later run in a row with that hash counts 1.
@@ -336,7 +341,7 @@ def finish_maker(conn, company: Company, task: dict, run_id: str, run_dir: Path,
     if verdict == proofs.EMPTY:
         return _move(conn, company, task, "needs_person",
                      f"check {check} had nothing to look at: a person must confirm", run_id)
-    if task["needs_review"]:
+    if task["needs_review"] or leads.lead_of_part(conn, company, task):
         _remember_work(company, task["id"], run_dir, result)  # before the state change: the checker needs it
     # Filed before the state change too: a checker started by another tick then always finds them.
     refused = _file_result_approvals(conn, company, task, run_dir, result)
@@ -351,6 +356,31 @@ def finish_maker(conn, company: Company, task: dict, run_id: str, run_dir: Path,
     if task["needs_review"]:
         return _move(conn, company, task, "review", f"check {check} passed; waiting for the checker", run_id)
     return _move(conn, company, task, "done", f"check {check} passed", run_id)
+
+
+def finish_lead(conn, company: Company, task: dict, run_id: str, run_dir: Path, exit_code: int,
+                shown: frozenset[str] = frozenset()) -> tuple[str, str]:
+    """A lead agent's run (design section 18): delegate on the first run, review on the later ones. `shown`:
+    the parts and questions its prompt listed; only those need an answer."""
+    if exit_code != 0:
+        return _fail(conn, company, task, run_id, f"exit code {exit_code}")
+    try:
+        result = read_result(run_dir, checker=False)
+    except ResultError as exc:
+        return _fail(conn, company, task, run_id, str(exc))
+    _record_messages_and_notes(company, task, task["agent"], run_id, result)
+    if result["status"] in ("question", "blocked"):
+        detail = result.get("message") or result.get("summary") or "no detail"
+        return _move(conn, company, task, "needs_person", f"lead {result['status']}: {detail}", run_id)
+    filed = [key for key in ("new_tasks", "approval_requests") if result.get(key)]
+    if filed:  # a lead files parts only, and its own requests would go to the owners: refused, not dropped
+        return _fail(conn, company, task, run_id, f"a lead agent files no {' or '.join(filed)}: it names parts")
+    try:
+        state, reason = leads.apply_result(conn, company, task, run_id, result, shown)
+        board.update(conn, task["id"], fail_count=0)  # a round that moved the work on ends the failure count
+        return state, reason
+    except leads.LeadError as exc:
+        return _fail(conn, company, task, run_id, str(exc))
 
 
 def _remember_work(company: Company, task_id: str, run_dir: Path, result: dict) -> None:
@@ -369,7 +399,8 @@ def _remember_work(company: Company, task_id: str, run_dir: Path, result: dict) 
             path = (run_dir / name).resolve()
             if path.is_file():
                 drafts[str(path)] = requests.draft_hash(path)
-    work.write_text(json.dumps({"outputs": outputs, "repo": repo, "tree": tree, "drafts": drafts}, indent=2),
+    work.write_text(json.dumps({"outputs": outputs, "repo": repo, "tree": tree, "drafts": drafts,
+                                "run_dir": str(run_dir.resolve())}, indent=2),
                     encoding="utf-8")
 
 
@@ -392,6 +423,7 @@ def _run(conn, company: Company, task: dict, checker: bool) -> RunOutcome:
     agent = CHECKER if checker else task["agent"]
     company.agent(agent)  # raises CompanyError for an agent not on the roster
     run_id = board.new_id("r")
+    lead_shown: frozenset[str] = frozenset()
     if checker:
         path = review.work_file(company, task["id"])
         if not path.is_file():
@@ -404,6 +436,13 @@ def _run(conn, company: Company, task: dict, checker: bool) -> RunOutcome:
         text = prompts.build(company.root, task, agent, closed=board.last_closed(conn, agent), checker=True,
                              outputs=work.get("outputs", []), repo=(work.get("repo", ""), work.get("tree", "")),
                              drafts=work.get("drafts", {}), max_rounds=review.MAX_REVIEW_ROUNDS)
+    elif leads.is_lead(company, agent):
+        shown, asked = leads.review_view(conn, company, task)
+        lead_shown = frozenset(p["id"] for p in [*shown, *asked])
+        led = company.agents[agent].leads
+        text = prompts.build_lead(company.root, agent, closed=board.last_closed(conn, agent), task=task, led=led,
+                                  kinds={a: [k.name for k in company.agents[a].kinds] for a in led},
+                                  review=shown, questions=asked, first=not leads.live_parts(conn, task["id"]))
     else:
         kinds = tuple(k for k in company.approvals_enabled if not tiers.why_not_requestable(company, k))
         text = prompts.build(company.root, task, agent, closed=board.last_closed(conn, agent), approval_kinds=kinds)
@@ -435,6 +474,8 @@ def _run(conn, company: Company, task: dict, checker: bool) -> RunOutcome:
     try:
         if checker:
             state, reason = review.finish_checker(conn, company, task, run_id, run_dir, exit_code)
+        elif leads.is_lead(company, agent):
+            state, reason = finish_lead(conn, company, task, run_id, run_dir, exit_code, lead_shown)
         else:
             state, reason = finish_maker(conn, company, task, run_id, run_dir, exit_code)
     except board.StateConflict as exc:
@@ -446,7 +487,8 @@ def _run(conn, company: Company, task: dict, checker: bool) -> RunOutcome:
     new_tasks = result.get("new_tasks")
     # Filed only when the work counted: a failed or refused run goes back to open and would file them again.
     counted = ("done", "review", "needs_person") if not checker else ("done", "open", "needs_person")
-    if exit_code == 0 and state in counted and isinstance(new_tasks, list) and new_tasks:
+    lead_run = not checker and leads.is_lead(company, agent)  # a lead's parts are filed by its own flow
+    if exit_code == 0 and state in counted and isinstance(new_tasks, list) and new_tasks and not lead_run:
         actions.file_new_tasks(conn, company, task, agent, new_tasks[:MAX_NEW_TASKS])
         if len(new_tasks) > MAX_NEW_TASKS:
             records.write(company.root, "message", who="runner", task_id=task["id"],
@@ -460,7 +502,7 @@ def _run(conn, company: Company, task: dict, checker: bool) -> RunOutcome:
     filed = run_id in _FILED_IN_FINISH
     _FILED_IN_FINISH.discard(run_id)
     if (not checker and exit_code == 0 and state in counted and state not in ("review", "done", "open")
-            and not task["needs_review"] and not filed):
+            and not task["needs_review"] and not filed and not lead_run):
         _file_result_approvals(conn, company, task, run_dir, result)
     return RunOutcome(task["id"], run_id, exit_code, duration, state, reason, result)
 

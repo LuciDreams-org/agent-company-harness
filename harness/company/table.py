@@ -10,7 +10,7 @@ import os
 import re
 import string
 import tomllib
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 BASE_TOOLS = ("Bash", "Read", "Write", "Edit", "Glob", "Grep")
@@ -70,6 +70,7 @@ class Agent:
     kinds: tuple[Kind, ...]
     helpers: tuple[Helper, ...] = ()
     blocked_paths: tuple[str, ...] = ()  # more paths this agent may not open with Read or Edit
+    leads: tuple[str, ...] = ()  # a lead agent: the agents it hands parts to and reviews (design section 18)
 
     def kind(self, name: str) -> Kind | None:
         return next((k for k in self.kinds if k.name == name), None)
@@ -98,6 +99,7 @@ class Approver:
     wait_minutes: int
 
 
+LEAD_APPROVER = "lead"  # `agent = "lead"` in a row: the requesting agent's lead agent approves
 MAX_APPROVER_DAILY_LIMIT = 100
 MAX_APPROVER_WAIT_MINUTES = 1440
 DEFAULT_APPROVER_WAIT_MINUTES = 10
@@ -138,11 +140,22 @@ class Company:
         if not self.agent_approval:
             return None
         rows = [a for a in self.approvers if a.kind == kind]
-        return (next((a for a in rows if requester in a.requesters), None)
-                or next((a for a in rows if not a.requesters), None))
+        row = (next((a for a in rows if requester in a.requesters), None)
+               or next((a for a in rows if not a.requesters), None))
+        if row is not None and row.agent == LEAD_APPROVER:  # the requesting agent's own lead agent
+            lead = self.lead_of(requester)
+            return replace(row, agent=lead) if lead else None
+        return row
 
     def is_approver(self, agent: str) -> bool:
+        if any(a.agent == LEAD_APPROVER for a in self.approvers) and self.agents.get(agent) \
+                and self.agents[agent].leads:
+            return True
         return any(a.agent == agent for a in self.approvers)
+
+    def lead_of(self, agent: str) -> str:
+        """The lead agent that leads this agent, or empty."""
+        return next((a.name for a in self.agents.values() if agent in a.leads), "")
 
     @property
     def state(self) -> Path:
@@ -299,8 +312,26 @@ def _agent(data: dict) -> Agent:
         name=name, lead=_str(data, "lead", where), description=_str(data, "description", where),
         model=_str(data, "model", where), tools=_tools(data, "tools", where), services=tuple(services),
         checks=checks, default_check=default_check, needs_review=needs_review, kinds=tuple(kinds),
-        helpers=tuple(helpers), blocked_paths=_blocked_paths(data, where),
+        helpers=tuple(helpers), blocked_paths=_blocked_paths(data, where), leads=_strs(data, "leads", where),
     )
+
+
+def _check_leads(agents: dict[str, Agent]) -> None:
+    """A lead agent leads roster agents other than the checker and itself; each agent has at most one lead
+    agent; a lead agent is not led and starts no helpers (it does none of the parts itself)."""
+    led_by: dict[str, str] = {}
+    for agent in agents.values():
+        for name in agent.leads:
+            if name not in agents or name == "checker" or name == agent.name:
+                raise CompanyError(f"agent {agent.name}: leads may name only other roster agents, not {name}")
+            if name in led_by:
+                raise CompanyError(f"agent {name} is led by both {led_by[name]} and {agent.name}")
+            led_by[name] = agent.name
+        if agent.leads and agent.helpers:
+            raise CompanyError(f"agent {agent.name}: a lead agent delegates; it starts no helpers")
+    for name, lead in led_by.items():
+        if agents[name].leads:
+            raise CompanyError(f"agent {name} is a lead agent and is led by {lead}: one level of leads only")
 
 
 def _approvers(approvals: dict, agents: dict[str, Agent]) -> tuple[bool, tuple[Approver, ...]]:
@@ -324,7 +355,10 @@ def _approvers(approvals: dict, agents: dict[str, Agent]) -> tuple[bool, tuple[A
         kind, agent = _str(row, "kind", where), _str(row, "agent", where)
         if not re.fullmatch(r"[a-z][a-z0-9-]*", kind):
             raise CompanyError(f"{where}: kind {kind!r} is not a plain lower-case kind name")
-        if agent not in agents:
+        if agent == LEAD_APPROVER:
+            if not any(a.leads for a in agents.values()):
+                raise CompanyError(f'{where}: agent = "lead" needs at least one lead agent (an agent with leads)')
+        elif agent not in agents:
             raise CompanyError(f"{where}: unknown agent {agent}")
         if agent == "checker":
             raise CompanyError(f"{where}: the checker reviews the work it would approve, so it cannot approve")
@@ -399,6 +433,7 @@ def load(root: Path) -> Company:
                 raise CompanyError(f"agent {agent.name}: unknown service {use.name}")
         agents[agent.name] = agent
 
+    _check_leads(agents)
     approvals = _table(raw.get("approvals", {}), "[approvals]")
     tiers = approvals.get("tiers", {})
     if not isinstance(tiers, dict) or not all(

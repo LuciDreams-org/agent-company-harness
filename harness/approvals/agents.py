@@ -22,7 +22,7 @@ from datetime import UTC, datetime, timedelta
 from harness import records
 from harness.approvals import requests, tiers
 from harness.board import tasks as board
-from harness.company.table import Approver, Company
+from harness.company.table import LEAD_APPROVER, Approver, Company
 from harness.memory.notes import clean_line
 
 DECISIONS = ("approve", "deny", "owner")
@@ -49,11 +49,16 @@ def _parse(ts: object) -> datetime | None:
 def worked_on(conn, company: Company, task: dict, agent: str) -> bool:
     """True when the agent made or filed this task, one of its parent tasks or a task filed under it, or ran
     on it (rule 1)."""
+    # A lead agent files the parts of its own task: delegating is not doing (design section 18), so for the
+    # part's lead its filing and its own task above do not count. It never does a part itself.
+    delegated = agent == company.lead_of(task["agent"]) and bool(task.get("parent_id"))
     current: dict | None = task
     for _ in range(MAX_CHAIN):
         if current is None:
             break
-        if agent in (current["agent"], current["created_by"]):
+        mine = (current["agent"],) if delegated and current is task else (current["agent"], current["created_by"])
+        skip = delegated and current.get("id") == task.get("parent_id") and current["agent"] == agent
+        if agent in mine and not skip:
             return True
         parent = current.get("parent_id")
         current = board.get(conn, parent) if parent else None
@@ -81,8 +86,11 @@ def answers_today(company: Company, agent: str, now: datetime) -> int:
 
 
 def daily_limit(company: Company, agent: str) -> int:
-    """The smallest `daily_limit` of the agent's rows: one count per agent, so the strictest row holds."""
-    return min((a.daily_limit for a in company.approvers if a.agent == agent), default=0)
+    """The smallest `daily_limit` of the agent's rows (a `lead` row counts for every lead agent): one count
+    per agent, so the strictest row holds."""
+    lead = bool(company.agents.get(agent) and company.agents[agent].leads)
+    return min((a.daily_limit for a in company.approvers
+                if a.agent == agent or (lead and a.agent == LEAD_APPROVER)), default=0)
 
 
 def reason_for_owners(conn, company: Company, approval: dict, row: Approver, now: datetime) -> str:
@@ -107,10 +115,12 @@ def _tell(company: Company, text: str) -> None:
 
 
 def due_requests(conn, company: Company) -> list[dict]:
-    """Requests an approver agent has not looked at yet that an owner could approve now (rule 4)."""
+    """Requests an approver agent has not looked at yet that an owner could approve now (rule 4): not
+    waiting for the checker, and not a part waiting for its lead to accept it."""
     rows = conn.execute("SELECT * FROM approvals WHERE state = 'pending' AND agent_step = '' "
                         "AND review IN ('none', 'passed') ORDER BY requested_at, id").fetchall()
-    return [dict(r) for r in rows if company.approver_for(r["kind"], r["agent"])]
+    return [dict(r) for r in rows if company.approver_for(r["kind"], r["agent"])
+            and not requests.waiting_for_lead(conn, company, r["task_id"])]  # a part waits for its lead first
 
 
 def to_owners(conn, company: Company, approval: dict, why: str, *, from_step: str = "") -> bool:

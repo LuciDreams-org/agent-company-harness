@@ -15,7 +15,7 @@ from pathlib import Path
 KINDS = frozenset({
     "task", "message", "run_end", "check", "verdict", "approval", "skill_use",
     "skill_update", "note", "chat_route", "routing", "tool_failure", "job_failure",
-    "plan", "report", "role_change", "facts", "model_call", "score",
+    "plan", "report", "role_change", "facts", "model_call", "score", "lead",
 })
 FIELDS = ("ts", "kind", "task_id", "run_id", "who", "what", "input_ref", "output_ref",
           "tools_used", "ended", "duration_s", "detail")

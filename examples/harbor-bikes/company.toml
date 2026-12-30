@@ -98,6 +98,18 @@ needs_review = true
 kinds = [{ name = "post", publishes = true }, { name = "reply", publishes = true }]
 
 [[agent]]
+name = "marketing-lead"
+lead = "marketing"
+description = "Splits marketing tasks into parts for the content writer and the social agent, reviews each part and reports one result."
+model = "sonnet"
+tools = []
+checks = []
+default_check = ""
+needs_review = false
+leads = ["content-writer", "social"]
+kinds = [{ name = "campaign", publishes = false }, { name = "job-failure", publishes = false }]
+
+[[agent]]
 name = "support-inbox"
 lead = "shopper-care"
 description = "Reads shopper email, drafts replies and tags issues."
