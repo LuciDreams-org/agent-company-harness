@@ -43,6 +43,14 @@ class ApprovalError(ValueError):
     """An approval request or answer that cannot be done."""
 
 
+class AlreadyFiled(ApprovalError):
+    """The same draft is already a request that is waiting, approved or performed: skipped, not refused."""
+
+
+class QueueFull(ApprovalError):
+    """The agent already has the most open requests: the maker cannot fix this, an owner must answer."""
+
+
 class NotSent(Exception):
     """Raised by a kind program or its adapter when it can prove nothing left. The request goes back to
     `approved` and an owner may perform it again. Any other failure inside the program leaves the outcome
@@ -141,7 +149,7 @@ def file_request(conn, company: Company, task: dict, agent: str, run_dir: Path, 
     open_ones = conn.execute("SELECT COUNT(*) FROM approvals WHERE agent = ? AND state IN ('pending', 'approved')",
                              (agent,)).fetchone()[0]
     if open_ones >= MAX_OPEN_PER_AGENT:
-        raise ApprovalError(f"{agent} already has {open_ones} requests waiting for an owner")
+        raise QueueFull(f"{agent} already has {open_ones} requests waiting for an owner")
     data = _read_draft(run_dir, draft_name)
     if len(data) > MAX_DRAFT_BYTES:
         raise ApprovalError(f"draft {draft_name} is over {MAX_DRAFT_BYTES} bytes")
@@ -161,7 +169,11 @@ def file_request(conn, company: Company, task: dict, agent: str, run_dir: Path, 
     # A withdrawn request does not count: the next round files its own request.
     twin = conn.execute("SELECT * FROM approvals WHERE kind = ? AND draft_hash = ? AND review <> 'withdrawn'",
                         (kind, digest)).fetchone()
-    if twin:
+    if twin and twin["state"] in ("pending", "approved", "performing", "performed"):
+        # Already asked, or already done: nothing to file again and nothing for the maker to fix.
+        raise AlreadyFiled(f"the same {kind} draft is already request {twin['id']} ({shown_state(dict(twin))}); "
+                           "not filed again")
+    if twin:  # denied or failed: the maker must change the draft
         raise ApprovalError(f"the same {kind} draft is already request {twin['id']} ({shown_state(dict(twin))})")
     held = bool(task["needs_review"])
 
@@ -210,33 +222,44 @@ def hidden_characters(text: str) -> str:
 
 def file_requests(conn, company: Company, task: dict, agent: str, run_dir: Path, requests: list,
                   outputs: list[str], limit: int | None = None) -> list[str]:
-    """File a run's requests (at most `limit`; the rest are refused). A refused one is recorded as an
-    `approval` record ended `refused` (the daily report lists it). When any is refused, the ones this run
-    did file are withdrawn too: the run goes back to its maker as a failed round, and its next run files
-    them again."""
+    """File a run's requests (at most `limit`; the rest are refused). Returns one line per request, each
+    starting with REFUSED, HELD_BACK, SKIPPED or naming the filed request. A refused or held-back one is
+    recorded as an `approval` record ended `refused` (the daily report lists it). When any is refused or
+    held back, the ones this run did file are withdrawn too, so its next run files them again. A twin of a
+    request that is waiting, approved or performed is skipped with a note."""
     lines, filed, refused = [], [], []
 
-    def refuse(why: object) -> None:
-        line = f"{REFUSED}{why}"
+    def refuse(why: object, prefix: str = "") -> None:
+        prefix = prefix or REFUSED
+        line = f"{prefix}{why}"
         lines.append(line)
         refused.append(line)
-        records.write(company.root, "approval", who="runner", what=line[:500], task_id=task["id"], ended="refused")
+        records.write(company.root, "approval", who="runner", what=str(why)[:500], task_id=task["id"],
+                      ended="refused", detail={"stage": "filing"})
 
-    for request in requests[:limit]:
-        try:
-            lines.append(file_request(conn, company, task, agent, run_dir, request, outputs, filed))
-        except (ApprovalError, OSError, ValueError) as exc:  # one bad request never stops the others
-            refuse(exc)
-    if limit is not None and len(requests) > limit:
-        refuse(f"{len(requests) - limit} more approval requests: at most {limit} a run")
+    try:
+        for request in requests[:limit]:
+            try:
+                lines.append(file_request(conn, company, task, agent, run_dir, request, outputs, filed))
+            except AlreadyFiled as exc:  # a note, not a refusal: nothing for the maker to fix
+                lines.append(f"{SKIPPED}{exc}")
+            except QueueFull as exc:
+                refuse(exc, HELD_BACK)
+            except Exception as exc:  # noqa: BLE001 (one bad request never stops the others, and every failure is a refusal)
+                refuse(exc if isinstance(exc, (ApprovalError, OSError)) else f"{type(exc).__name__}: {exc}")
+        if limit is not None and len(requests) > limit:
+            refuse(f"{len(requests) - limit} more approval requests: at most {limit} a run")
+    finally:  # even if writing a record fails, a refused run keeps none of its requests open
+        if refused and filed:
+            lines += withdraw_filed(conn, company, task, filed, "another request of the same run was refused")
     for line in lines:
         records.write(company.root, "message", who="runner", what=line, task_id=task["id"])
-    if refused and filed:
-        lines += withdraw_filed(conn, company, task, filed, "another request of the same run was refused")
     return lines
 
 
-REFUSED = "approval request refused: "
+REFUSED = "approval request refused: "  # the maker can fix it: the round fails and goes back to the maker
+HELD_BACK = "approval request held back: "  # an owner must answer older requests first: a person looks
+SKIPPED = "approval request skipped: "  # already filed or done: a note only
 
 
 def withdraw_filed(conn, company: Company, task: dict, ids: list[str], why: str) -> list[str]:
@@ -251,7 +274,6 @@ def withdraw_filed(conn, company: Company, task: dict, ids: list[str], why: str)
             line = f"approval request {approval_id} withdrawn: {why}"
             records.write(company.root, "approval", who="runner", what=line, task_id=task["id"],
                           ended="withdrawn", detail={"approval_id": approval_id})
-            records.write(company.root, "message", who="runner", what=line, task_id=task["id"])
             _tell_owners(company, line)
             lines.append(line)
     return lines
@@ -357,15 +379,18 @@ def checker_rejected(conn, company: Company, task: dict, run_id: str,
 
 
 def hold_unchecked(conn) -> int:
-    """Hold every pending request of a task that needs review and has no recorded checker pass: a request
-    filed by a version before the hold existed (review `none`), or one whose task got the review mark
-    later. It then waits for the checker of the task's current round and is withdrawn by the same rules as
-    a new one (decision 13). Returns how many were held."""
+    """Hold every pending request with no hold (review `none`) on a task that needs review and is not done:
+    a request filed by a version before the hold existed, or one whose task got the review mark later. A
+    done task of that kind passed its checker, so its requests stay as they are. A held request waits for
+    the checker of the task's current round and is withdrawn by the same rules as a new one (decision 13).
+    Reads first and writes only when there is something to hold. Returns how many were held."""
+    where = ("state = 'pending' AND review = 'none' AND task_id IN "
+             "(SELECT id FROM tasks WHERE needs_review = 1 AND state <> 'done')")
+    if conn.execute(f"SELECT 1 FROM approvals WHERE {where} LIMIT 1").fetchone() is None:
+        return 0
     with conn:
-        cur = conn.execute(
-            "UPDATE approvals SET review = 'waiting', filed_round = (SELECT t.review_round FROM tasks t "
-            "WHERE t.id = approvals.task_id) WHERE state = 'pending' AND review = 'none' AND task_id IN "
-            "(SELECT id FROM tasks WHERE needs_review = 1)")
+        cur = conn.execute("UPDATE approvals SET review = 'waiting', filed_round = (SELECT t.review_round FROM "
+                           f"tasks t WHERE t.id = approvals.task_id) WHERE {where}")
     return cur.rowcount
 
 

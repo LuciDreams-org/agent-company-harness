@@ -10,7 +10,7 @@ Changed:
 - Agents are denied Read and Edit on all of `state/`. The default runs folder is `runs/`, and a `runs_dir` under `state/` is refused.
 - A run has no time limit unless `[runner] run_timeout_s` is set.
 - An approval request of a task that needs review waits for the checker. A reject, a review with no verdict, or a task that leaves the review withdraws it. A request filed by 0.1.0 on such a task is held the same way.
-- A run whose approval request is refused goes back to its maker as one failed round. The daily report has an eighth part: requests refused or withdrawn.
+- A run whose approval request is refused goes back to its maker as one of the three rounds; a full request queue sends the task to a person; a request already filed or done is skipped with a note. The daily report has an eighth part: requests refused or withdrawn.
 - The developer's tools line names its helpers (`Agent(<helpers>)`); an `Agent` tool with no helpers is refused.
 - A lead may message only its own agents' tasks.
 - Two more harness jobs: `skill-drafts` and `notes-archive`.

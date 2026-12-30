@@ -254,6 +254,24 @@ def _fail(conn, company: Company, task: dict, run_id: str, reason: str) -> tuple
     return moved
 
 
+def _refused_round(conn, company: Company, task: dict, run_id: str, refused: list[str]) -> tuple[str, str]:
+    """A run with a refused approval request counts as one round of the usual three, as a checker reject
+    does: back to the maker with the reason, and after the third a person decides (decision 22)."""
+    round_number = task["review_round"] + 1
+    why = f"{len(refused)} approval request(s) refused: {refused[0].removeprefix(requests.REFUSED)}"
+    if round_number >= review.MAX_REVIEW_ROUNDS:
+        moved = _move(conn, company, task, "needs_person", f"round {round_number}: {why}; a person decides"[:400],
+                      run_id)
+    else:
+        moved = _move(conn, company, task, "open", f"round {round_number}: {why}; back to the maker"[:400], run_id)
+    board.update(conn, task["id"], review_round=round_number, same_output_count=0, last_output_hash="")
+    return moved
+
+
+# Runs whose requests finish_maker already filed (once per run, even when a person moved the task meanwhile).
+_FILED_IN_FINISH: set[str] = set()
+
+
 def _check_name(company: Company, task: dict) -> str:
     if task["check_name"]:
         return task["check_name"]
@@ -309,9 +327,14 @@ def finish_maker(conn, company: Company, task: dict, run_id: str, run_dir: Path,
         _remember_work(company, task["id"], run_dir, result)  # before the state change: the checker needs it
     # Filed before the state change too: a checker started by another tick then always finds them.
     refused = _file_result_approvals(conn, company, task, run_dir, result)
-    if refused:  # the owner would never learn the action was not filed: back to the maker, one failed round
-        return _fail(conn, company, task, run_id, f"{len(refused)} approval request(s) refused: "
-                                                  f"{refused[0].removeprefix(requests.REFUSED)}"[:400])
+    _FILED_IN_FINISH.add(run_id)
+    held_back = [ln for ln in refused if ln.startswith(requests.HELD_BACK)]
+    if held_back:  # the maker cannot fix a full queue: an owner answers older requests, then reopens it
+        return _move(conn, company, task, "needs_person",
+                     f"{held_back[0].removeprefix(requests.HELD_BACK)}: answer them, then reopen this task"[:400],
+                     run_id)
+    if refused:  # the owner would never learn the action was not filed: back to the maker
+        return _refused_round(conn, company, task, run_id, refused)
     if task["needs_review"]:
         return _move(conn, company, task, "review", f"check {check} passed; waiting for the checker", run_id)
     return _move(conn, company, task, "done", f"check {check} passed", run_id)
@@ -406,22 +429,24 @@ def _run(conn, company: Company, task: dict, checker: bool) -> RunOutcome:
                           what=f"{len(new_tasks) - MAX_NEW_TASKS} more new tasks refused: at most {MAX_NEW_TASKS} a run")
     # A maker's run reaches "review" or "done" only through finish_maker, which files the requests before
     # that move. A task that needs review and did not reach the checker files nothing: no checker would
-    # judge it. "open" is a failed round (a refused request among them): its next run files again.
+    # judge it. "open" is a failed round (a refused request among them): its next run files again. A run
+    # whose requests finish_maker already filed never files twice (a person may have moved the task since).
+    # Here (a question, no check, nothing to check) the task already waits for a person, so a refusal adds
+    # no failed round: it is on the task's messages and in the daily report.
+    filed = run_id in _FILED_IN_FINISH
+    _FILED_IN_FINISH.discard(run_id)
     if (not checker and exit_code == 0 and state in counted and state not in ("review", "done", "open")
-            and not task["needs_review"]):
+            and not task["needs_review"] and not filed):
         _file_result_approvals(conn, company, task, run_dir, result)
     return RunOutcome(task["id"], run_id, exit_code, duration, state, reason, result)
 
 
 def _file_result_approvals(conn, company: Company, task: dict, run_dir: Path, result: dict) -> list[str]:
-    """File the result's approval requests; returns the refusal lines (empty when all were filed)."""
+    """File the result's approval requests; returns the refused and held-back lines (empty when none).
+    `read_result` has already refused a result whose `approval_requests` is not a list."""
     wanted = result.get("approval_requests")
-    if wanted is None or wanted == []:
+    if not isinstance(wanted, list) or not wanted:
         return []
-    if not isinstance(wanted, list):
-        line = f"{requests.REFUSED}approval_requests must be a list"
-        records.write(company.root, "approval", who="runner", what=line, task_id=task["id"], ended="refused")
-        return [line]
     outputs = result.get("outputs") if isinstance(result.get("outputs"), list) else []
     return _file_approvals(conn, company, task, task["agent"], run_dir, wanted,
                            [o for o in outputs if isinstance(o, str)])
@@ -453,11 +478,12 @@ def _file_approvals(conn, company: Company, task: dict, agent: str, run_dir: Pat
     try:
         lines = requests.file_requests(conn, company, task, agent, run_dir, wanted, outputs, MAX_APPROVALS)
     except Exception as exc:  # noqa: BLE001 (a person reads the note; the round fails)
-        line = f"{requests.REFUSED}{type(exc).__name__}: {exc}"[:300]
-        records.write(company.root, "message", who="runner", task_id=task["id"], what=line)
-        records.write(company.root, "approval", who="runner", task_id=task["id"], what=line, ended="refused")
-        return [line]
-    return [ln for ln in lines if ln.startswith(requests.REFUSED)]
+        why = f"{type(exc).__name__}: {exc}"[:300]
+        records.write(company.root, "message", who="runner", task_id=task["id"], what=f"{requests.REFUSED}{why}")
+        records.write(company.root, "approval", who="runner", task_id=task["id"], what=why, ended="refused",
+                      detail={"stage": "filing"})
+        return [f"{requests.REFUSED}{why}"]
+    return [ln for ln in lines if ln.startswith((requests.REFUSED, requests.HELD_BACK))]
 
 
 def run_task(company_root: Path, task_id: str, *, checker: bool = False) -> RunOutcome:

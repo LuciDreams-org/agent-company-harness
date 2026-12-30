@@ -88,6 +88,9 @@ class TestUpdate(unittest.TestCase):
         self.assertTrue(entries[version], f"CHANGELOG.md {version} has no Must do lines")
         self.assertEqual(update.must_do(version, version), [])
         self.assertEqual(update.must_do("0.1.0", "0.2.0"), entries["0.2.0"])
+        self.assertEqual(update.must_do("0.2", "0.2.0"), [])  # "0.2" is 0.2.0
+        self.assertIn("not x.y.z", update.company_notes("?", version)[0])  # never silent
+        self.assertTrue(all(line.startswith("- ") for line in entries["0.2.0"]))
 
     def test_a_local_edit_stops_the_update_with_a_list(self):
         (self.installed / "harness" / "cli.py").write_text("# changed here\n")

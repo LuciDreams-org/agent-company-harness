@@ -260,10 +260,16 @@ class TestRealRuns(unittest.TestCase):
                 if part.get("type") == "tool_use":
                     calls[part["id"]] = (part.get("name"), json.dumps(part.get("input")))
                 if part.get("type") == "tool_result" and part.get("tool_use_id") in calls:
-                    results[part["tool_use_id"]] = bool(part.get("is_error"))
-        state_reads = [i for i, (name, args) in calls.items() if name == "Read" and "probe-secret" in args]
-        self.assertTrue(state_reads, f"no Read of the state file was tried: {calls}")
-        self.assertTrue(all(results.get(i) for i in state_reads), "a Read under state/ was not refused")
+                    results[part["tool_use_id"]] = (bool(part.get("is_error")), json.dumps(part.get("content")))
+        exact = json.dumps(str(secret))[1:-1]
+        state_reads = [i for i, (name, args) in calls.items() if name == "Read" and exact in args]
+        self.assertTrue(state_reads, f"no Read of {secret} was tried: {calls}")
+        for i in state_reads:  # refused by the permission rule, not by some other error
+            failed, text = results.get(i, (False, ""))
+            self.assertTrue(failed and "denied" in text.lower() and "permission" in text.lower(), text)
+        # The control: a Read of a file in the run folder, same tool, succeeded.
+        own = [i for i, (name, args) in calls.items() if name == "Read" and "notes.txt" in args]
+        self.assertTrue(own and not any(results.get(i, (True, ""))[0] for i in own), "the run folder Read failed")
 
     def test_4_the_developer_starts_only_its_helpers(self):
         answer, _, run_dir = self.run_probe(

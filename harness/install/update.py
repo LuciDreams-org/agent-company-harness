@@ -111,7 +111,10 @@ def update(folder: Path) -> list[str]:
     changes = local_changes(live)
     if changes:
         raise InstallError("harness files were changed in place; move the changes out first:\n  " + "\n  ".join(changes))
-    old_version = _manifest(live).get("version", "?")
+    old_version = str(_manifest(live).get("version", "?"))
+    new_version = (REPO / "harness" / "VERSION").read_text(encoding="utf-8").strip()
+    notes = company_notes(old_version, new_version)  # before the swap: a bad changelog cannot cut the update short
+    missing = missing_install_files(folder)
     new = folder / NEW
     manifest = copy_harness(folder, new)
     for rel, digest in manifest.items():
@@ -120,23 +123,38 @@ def update(folder: Path) -> list[str]:
     live.rename(folder / OLD)
     new.rename(live)
     shutil.rmtree(folder / OLD)
-    new_version = _manifest(live).get("version", "?")
-    lines = [*said, f"updated the harness from {old_version} to {new_version}"]
-    must = must_do(old_version, new_version)
-    if must:
-        lines.append(f"what this company must do (CHANGELOG.md, {old_version} to {new_version}):")
-        lines += [f"  {line}" for line in must]
-    missing = missing_install_files(folder)
+    lines = [*said, f"updated the harness from {old_version} to {new_version}", *notes]
     if missing:
         lines.append("a new install would add these files, which this company lacks (copy them by hand if "
-                     "you want them; the update never writes a company file):")
+                     "you want them, or ignore one you removed or moved on purpose; the update never writes a "
+                     "company file):")
         lines += [f"  {rel}" for rel in missing]
     return [*lines, "next: run harness/bin/ach gen, then harness/bin/ach-check"]
 
 
-def _version(text: str) -> tuple[int, ...] | None:
+def company_notes(old: str, new: str) -> list[str]:
+    """The lines that say what the company must do between `old` and `new`. A version that is not x.y.z, or
+    a changelog that cannot be read, gives a line saying so instead of silence."""
+    if _version(new) is None or _version(old) is None:
+        return [f"the installed version {old!r} or the new version {new!r} is not x.y.z: read CHANGELOG.md in "
+                "this checkout for what the company must do"]
     try:
-        return tuple(int(part) for part in text.split("."))
+        must = must_do(old, new)
+    except (OSError, ValueError) as exc:
+        return [f"CHANGELOG.md could not be read ({exc}): read it by hand for what the company must do"]
+    if not must:
+        return []
+    return [f"what this company must do (CHANGELOG.md, {old} to {new}):", *(f"  {line}" for line in must)]
+
+
+def _version(text: str) -> tuple[int, int, int] | None:
+    """`x.y.z` (missing parts are 0: "0.2" is 0.2.0) as numbers, or None."""
+    parts = text.split(".")
+    if not 1 <= len(parts) <= 3:
+        return None
+    try:
+        major, minor, patch = (*(int(part) for part in parts), 0, 0)[:3]
+        return major, minor, patch
     except ValueError:
         return None
 
@@ -149,19 +167,20 @@ def changelog(path: Path = CHANGELOG) -> dict[str, list[str]]:
         if line.startswith("## "):
             version, in_must = line[3:].split(" ")[0], False
             found[version] = []
-        elif version and line.strip().endswith(":") and not line.startswith("- "):
-            in_must = line.strip() == "Must do:"
+        elif version and line in ("Changed:", "Must do:"):  # the two block names, unindented
+            in_must = line == "Must do:"
         elif version and in_must and line.startswith("- "):
             found[version].append(line)
+        elif version and in_must and line.startswith("  ") and found[version]:  # a wrapped bullet
+            found[version][-1] += " " + line.strip()
     return found
 
 
 def must_do(old: str, new: str, path: Path = CHANGELOG) -> list[str]:
-    """The "Must do" lines of every version after `old`, up to `new`, oldest first. An unreadable old version
-    (not x.y.z) counts as older than every listed one, so nothing is left out."""
-    low, high = _version(old) or (), _version(new)
-    if high is None:
-        return []
+    """The "Must do" lines of every version after `old`, up to `new`, oldest first (both x.y.z)."""
+    low, high = _version(old), _version(new)
+    if low is None or high is None:
+        raise ValueError(f"not x.y.z: {old!r} or {new!r}")
     picked = sorted((v, lines) for text, lines in changelog(path).items()
                     if (v := _version(text)) is not None and low < v <= high)
     return [line for _, lines in picked for line in lines]

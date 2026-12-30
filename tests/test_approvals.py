@@ -151,10 +151,10 @@ class TestFilingAndPost(ApprovalTest):
     def test_the_same_draft_is_filed_once(self):
         task_id = self.file_one(extra=[{"kind": "email", "draft": "draft.txt", "summary": "again"}], verdict=None)
         [approval] = self.approvals()
-        self.assertEqual(approval["review"], "withdrawn")  # its twin was refused, so the round failed
+        self.assertEqual(approval["review"], "waiting")  # the twin is skipped with a note, not refused
         shown = self.ach("task", "show", task_id).stdout
-        self.assertIn("is already request", shown)
-        self.assertIn('"state": "open"', shown)
+        self.assertIn("approval request skipped: the same email draft is already request", shown)
+        self.assertIn('"state": "review"', shown)
 
     def test_failed_chat_post_keeps_the_request_and_says_so_on_the_task(self):
         table = self.company / "company.toml"
@@ -506,8 +506,8 @@ class TestApprovalWaitsForTheChecker(ApprovalTest):
             shown = board.get(conn, task_id)
         finally:
             conn.close()
-        self.assertEqual((shown["state"], shown["fail_count"]), ("open", 1))
-        self.assertIn("approval request(s) refused: draft draft.txt is not one of the run's outputs",
+        self.assertEqual((shown["state"], shown["review_round"], shown["fail_count"]), ("open", 1, 0))
+        self.assertIn("round 1: 1 approval request(s) refused: draft draft.txt is not one of the run's outputs",
                       shown["state_reason"])
         self.ach("runner", "tick", "--wait")  # the maker's second round sees the reason
         prompts = sorted((self.company / "runs").rglob("prompt.md"), key=lambda p: p.stat().st_mtime)
@@ -515,7 +515,69 @@ class TestApprovalWaitsForTheChecker(ApprovalTest):
         self.ach("report", "daily", "--no-post")
         report = next((self.company / "state" / "reports").glob("daily-*.md")).read_text()
         part = report.split("## 8. ")[1]
-        self.assertIn(f"task {task_id}: approval request refused: draft draft.txt is not one of the run's", part)
+        self.assertIn(f"task {task_id}: refused: draft draft.txt is not one of the run's outputs", part)
+
+    def refusing_plan(self, draft_listed=False):
+        wanted = [{"kind": "email", "draft": "draft.txt", "summary": ""}]
+        outputs = ["reply.md", "draft.txt"] if draft_listed else ["reply.md"]
+        self.plan({"wheel note": [{"files": {"draft.txt": EMAIL, "reply.md": "x\n"}, "result": {
+            "status": "done", "summary": "s", "outputs": outputs, "approval_requests": wanted}}],
+            "checker:wheel note": [{"result": {"status": "done", "summary": "s", "verdict": "pass"}}]})
+
+    def task(self, task_id):
+        from harness.board import tasks as board
+
+        conn = db.connect(self.company)
+        try:
+            return board.get(conn, task_id)
+        finally:
+            conn.close()
+
+    def test_a_request_refused_three_rounds_goes_to_a_person(self):
+        self.refusing_plan()
+        task_id = self.ach("task", "add", "--agent", "support-inbox", "--kind", "reply-draft",
+                           "--title", "wheel note").stdout.strip()
+        for _ in range(3):
+            self.ach("runner", "tick", "--wait")
+        task = self.task(task_id)
+        self.assertEqual((task["state"], task["review_round"]), ("needs_person", 3))
+        self.assertIn("round 3: 1 approval request(s) refused", task["state_reason"])
+        self.ach("report", "daily", "--no-post")
+        report = next((self.company / "state" / "reports").glob("daily-*.md")).read_text()
+        self.assertIn(f"task {task_id} needs_person", report.split("## 2. ")[0])  # on the "needs you" list
+
+    def test_a_draft_already_performed_is_skipped_not_refused(self):
+        self.file_one()
+        first = self.approvals()[0]
+        self.ach("approve", first["id"])
+        self.refusing_plan(draft_listed=True)
+        (self.company / "state" / "stub-steps.json").unlink()
+        task_id = self.ach("task", "add", "--agent", "support-inbox", "--kind", "reply-draft",
+                           "--title", "wheel note").stdout.strip()
+        self.ach("runner", "tick", "--wait")
+        self.ach("runner", "tick", "--wait")
+        self.assertEqual(self.task(task_id)["state"], "done")
+        self.assertEqual(len(self.approvals()), 1)
+        self.assertIn("approval request skipped: the same email draft is already request",
+                      self.ach("task", "show", task_id).stdout)
+
+    def test_a_full_queue_sends_the_task_to_a_person_without_a_failed_round(self):
+        self.refusing_plan(draft_listed=True)
+        task_id = self.ach("task", "add", "--agent", "support-inbox", "--kind", "reply-draft",
+                           "--title", "wheel note").stdout.strip()
+        conn = db.connect(self.company)
+        try:
+            with conn:  # older requests of this agent, approved and not performed yet: the queue is full
+                for n in range(requests.MAX_OPEN_PER_AGENT):
+                    conn.execute("INSERT INTO approvals (id, task_id, agent, kind, draft_path, draft_hash, summary, "
+                                 "requested_at, state) VALUES (?, ?, 'support-inbox', 'email', 'x', ?, '', "
+                                 "'2026-12-30T00:00:00Z', 'approved')", (f"a-old{n}", task_id, f"{n:064d}"))
+        finally:
+            conn.close()
+        self.ach("runner", "tick", "--wait")
+        task = self.task(task_id)
+        self.assertEqual((task["state"], task["review_round"], task["fail_count"]), ("needs_person", 0, 0))
+        self.assertIn("requests waiting for an owner: answer them, then reopen this task", task["state_reason"])
 
     def test_a_withdrawal_prints_its_own_reason(self):
         self.file_one(verdict=None)
@@ -549,6 +611,19 @@ class TestApprovalWaitsForTheChecker(ApprovalTest):
         [approval] = self.approvals()
         self.assertEqual((approval["state"], approval["review"]), ("denied", "withdrawn"))
         self.assertEqual(self.outbox(), ["chat.jsonl"])
+
+    def test_an_old_request_of_a_done_task_is_not_held(self):
+        """A done task that needs review passed its checker: its unheld request is left as it was."""
+        self.file_one()
+        conn = db.connect(self.company)
+        try:
+            with conn:
+                conn.execute("UPDATE approvals SET review = 'none', filed_round = NULL")
+            self.assertEqual(requests.hold_unchecked(conn), 0)
+        finally:
+            conn.close()
+        self.ach("approve", self.approvals()[0]["id"])
+        self.assertEqual(self.approvals()[0]["state"], "performed")
 
     def test_an_output_outside_the_run_folder_is_never_a_draft(self):
         run_dir = self.company.parent / "manual-run"

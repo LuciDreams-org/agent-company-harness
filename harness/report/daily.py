@@ -230,8 +230,14 @@ def failed_checks(found: list[dict]) -> list[str]:
 def refused_requests(found: list[dict]) -> list[str]:
     """Approval requests refused at filing or withdrawn (by the checker, an unfinished review or a refused
     twin), each with its task and reason: the owner learns that an action was not filed."""
-    return [f"{r['ts']} task {r.get('task_id') or '?'}: {r['what']}" for r in _of(found, "approval")
-            if r.get("ended") in ("refused", "withdrawn")]
+    lines = []
+    for r in _of(found, "approval"):
+        stage = (r.get("detail") or {}).get("stage")
+        if r.get("ended") == "refused" and stage == "filing":  # a refused perform is a different event
+            lines.append(f"{r['ts']} task {r.get('task_id') or '?'}: refused: {r['what']}")
+        elif r.get("ended") == "withdrawn":
+            lines.append(f"{r['ts']} task {r.get('task_id') or '?'}: {r['what']}")
+    return lines
 
 
 @dataclass
