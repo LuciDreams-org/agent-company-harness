@@ -251,5 +251,4 @@ class TestPostingAndFailures(ReportTest):
 
     def test_agents_cannot_read_reports_or_snapshots(self):
         deny = json.loads((self.company / "generated" / "agents" / "finance" / "settings.json").read_text())
-        for path in ("state/reports/**", "state/snapshots/**", "state/roles/**"):
-            self.assertIn(f"Read(/${{COMPANY}}/{path})", deny["permissions"]["deny"])
+        self.assertIn("Read(/${COMPANY}/state/**)", deny["permissions"]["deny"])  # reports, snapshots, roles

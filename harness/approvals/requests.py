@@ -355,7 +355,7 @@ def perform(conn, company: Company, approval_id: str, *, who: str) -> dict:
 
 
 def _not_sent(conn, company: Company, approval: dict, exc: NotSent) -> dict:
-    """The program proved nothing left (Round 3, item 2): the owner's approval stands. The request goes back to
+    """The program proved nothing left (docs/DECISIONS.md, decision 12): the owner's approval stands. The request goes back to
     `approved`, not performed; an owner may run `ach approve perform <id>` again. Nothing retries by itself."""
     reason = f"not sent: {exc}"[:500]
     conn.execute("UPDATE approvals SET state = 'approved', refusal = ? WHERE id = ? AND state = 'performing'",

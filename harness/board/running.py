@@ -1,4 +1,4 @@
-"""Which process holds a task, so an owner can stop a running task (Round 3, item 1).
+"""Which process holds a task, so an owner can stop a running task (docs/DECISIONS.md, decision 11).
 
 The runner writes `state/work/running/<task id>.json` (`pid`, `run_id`, `agent`) as soon as the agent process
 starts, and removes it when the process ends. The agent process leads its own process group, so stopping

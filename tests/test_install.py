@@ -36,7 +36,8 @@ class TestInstall(unittest.TestCase):
         manifest = json.loads((target / "harness" / "MANIFEST.json").read_text())
         self.assertIn("harness/cli.py", manifest["files"])
         self.assertTrue((target / "company.toml").is_file())
-        self.assertEqual((target / "state" / ".gitignore").read_text().splitlines()[-1], "*")
+        for folder in ("state", "runs"):
+            self.assertEqual((target / folder / ".gitignore").read_text().splitlines()[-1], "*")
         self.assertFalse(list(target.rglob("__pycache__")))
 
         ach = target / "harness" / "bin" / "ach"

@@ -92,7 +92,7 @@ class TestCollectAndPull(MemoryTest):
         self.assertEqual(self.task(task_id)["state"], "done")
         self.assertIn(reason, self.file("short:content-writer"))
         self.assertIn(reason, self.file("log:content-writer"))
-        runs = sorted((self.company / "state" / "runs").iterdir(), key=lambda p: p.stat().st_mtime)
+        runs = sorted((self.company / "runs").iterdir(), key=lambda p: p.stat().st_mtime)
         maker_prompts = [p / "prompt.md" for p in runs if "Task " in (p / "prompt.md").read_text()
                          and "# Work to review" not in (p / "prompt.md").read_text()]
         last = maker_prompts[-1].read_text()
@@ -132,7 +132,7 @@ class TestCollectAndPull(MemoryTest):
         self.ach("task", "add", "--agent", "content-writer", "--title", "news", "--kind", "newsletter")
         for _ in range(3):
             tick.tick(self.company, wait=True)
-        folders = list((self.company / "state" / "runs").iterdir())
+        folders = list((self.company / "runs").iterdir())
         checker = [p for p in folders if "# Work to review" in (p / "prompt.md").read_text()]
         maker = [p for p in folders if p not in checker]
         self.assertTrue(checker and maker)
@@ -140,7 +140,7 @@ class TestCollectAndPull(MemoryTest):
         self.assertTrue(all("Skips the checklist" not in (p / "prompt.md").read_text() for p in maker))
         # The checker's folder, which holds those notes, is closed to the maker's runs.
         self.assertTrue(all(p.name.startswith("checker-") for p in checker))
-        runs = (self.company / "state" / "runs").resolve()
+        runs = (self.company / "runs").resolve()
         for folder in maker:
             deny = json.loads((folder / ".claude" / "settings.json").read_text())["permissions"]["deny"]
             self.assertIn(f"Read(/{runs}/checker-*/**)", deny)

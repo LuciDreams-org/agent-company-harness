@@ -4,7 +4,8 @@
     ACH_REAL_RUNS=1 python3 -m tests.real.probes 2   rules files above the run folder
     ACH_REAL_RUNS=1 python3 -m tests.real.probes 3   the default model adapter runs with no tools
 
-Results are printed and saved under .tmp/real/; the verdict goes into the questions file by hand.
+Results are printed and saved under .tmp/real/; a verdict that changes the plan goes into
+docs/DECISIONS.md by hand.
 """
 
 from __future__ import annotations
@@ -83,7 +84,7 @@ def probe2() -> dict:
     company = base / "company"
     company.mkdir(parents=True)
     (company / "CLAUDE.md").write_text("# Company rules\n\nCompany marker: MARKER-COMPANY-41.\n")
-    run_dir = make_run_dir(company / "state" / "runs" / "r-probe", "Write", [])
+    run_dir = make_run_dir(company / "runs" / "r-probe", "Write", [])
     prompt = (
         "Answer from your instructions and loaded context only. Do not read or search any file. Write "
         "result.json with these keys: status set to \"done\"; markers, a list of every token that starts with "

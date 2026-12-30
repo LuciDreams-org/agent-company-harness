@@ -17,7 +17,7 @@ The shape is frozen. Later versions of the harness add fields. They never rename
 | 3 | `skills_dir` | no, `skills` | The skills folder, inside the company folder. The skill loop writes only here. |
 | 4 | `scheduler_file` | no, `jobs.toml` | The scheduler file. |
 | 5 | `crash_log` | no, `state/crash.jsonl` | The scheduler's crash log: one line per failure, `{"job": "<name>", "ts": "<ISO time>", "exit": <code>, "output": "<last lines>"}`. `ach jobs failures` reads it. |
-| 6 | `runs_dir` | no, `state/runs` | Where each run gets its own empty folder. Must have no Claude Code rules file above it (section 7). |
+| 6 | `runs_dir` | no, `runs` | Where each run gets its own empty folder. Must have no Claude Code rules file above it (section 7), and must not be under `state/` (agents may not read any of `state/`). |
 | 7 | `auto_publish_kind` | no | One kind of work that publishes on its own automated gate instead of the checker. |
 | 8 | `skill_loop` | no, `true` | Switch the nightly skill loop off with `false`. |
 | 9 | `stuck_after_hours` | no, `6` | The daily report lists taken tasks and hand-offs older than this. |
@@ -70,7 +70,8 @@ One block per connected service (an MCP server).
 | 4 | `runner.agent_command` | The command that starts one run. Placeholders: `{agent}`, `{mcp_config}`, `{run_dir}`, `{prompt_file}`, `{company}`, `{python}`, `{harness}`. The prompt arrives on standard input. |
 | 5 | `runner.test_command` | The command the `dev-task` check runs. It runs in the repository the agent names, with the runner's own environment: keep it to the company's own repositories (see `docs/GO-LIVE.md` section 5). |
 | 6 | `runner.pass_env` | Extra environment names a run may see, for example a model login such as `AWS_PROFILE`. By default a run sees only basic names (`PATH`, `HOME`, `LANG`, locale, proxy and certificate names), names starting with `ANTHROPIC_`, `CLAUDE_` or `XDG_`, `ACH_BROWSER`, the run's own `ACH_` markers, and the integrations' env. The keys of the sender, the poster and every other program stay out of the run. `ACH_` names cannot be listed. |
-| 7 | `site_check.desktop_width`, `site_check.phone_width` | Screenshot widths. The browser launcher comes from the `ACH_BROWSER` environment variable. |
+| 7 | `runner.run_timeout_s` | Off unless set: by default a run has no time limit. Set a number of seconds to stop longer runs (their task then counts a failed run). The daily report lists runs that look stuck either way. |
+| 8 | `site_check.desktop_width`, `site_check.phone_width` | Screenshot widths. The browser launcher comes from the `ACH_BROWSER` environment variable. |
 
 **Approval requests.** A run result may list `approval_requests`: `{kind, draft, summary}`, at most 3 a
 run, filed only when the run's work counted. `draft` is a file in the run folder. An email draft is `To:`

@@ -2,7 +2,8 @@
 
 This plan says what the first build contains, in which order it is built, and how each part is proven.
 It follows `docs/DESIGN.md`. Where the plan had to choose, the choice and the reason are written here.
-Open contradictions in the design are listed in the project's questions file and summed up in section 13.
+Open contradictions in the design are summed up in section 13. The readings taken, with reasons, are in
+`docs/DECISIONS.md`.
 
 ## Summary for owners
 
@@ -28,13 +29,13 @@ Open contradictions in the design are listed in the project's questions file and
 
 | # | Rule | Where it comes from |
 |---|---|---|
-| 1 | No private data. Every name, address and id is made up. Emails use `example.com`, addresses use `192.0.2.x`, paths use `/path/to/company`. | Requirements 4.1 |
-| 2 | SDD harness code may be copied or adapted, with its maintainer's permission, only under `vendor/sdd-harness/`, each file with a first comment line naming its source, listed in `docs/SOURCES.md` and covered by `NOTICE`. Paths, names and ids of the install the reference copy came from are removed first. Working parts are not rebuilt just to swap in copied code. The overlap lint skips `vendor/` only. | Owner decision, round 2 (replaces requirements 4.2) |
-| 3 | Nothing is read or written outside the project folder. Tests put every temporary file in `.tmp/` inside the project, never in the system temp folder. Real runs and browser runs too. One known exception: Claude Code itself writes its own session files under the user's home folder during a real run (question 17). | Requirements 4.3 |
-| 4 | Every outside service sits behind a small adapter with a fake. | Requirements 4.4 |
-| 5 | Machine-level tools are optional integrations, off by default. The harness never installs or starts them. Nothing is installed with pip. | Requirements 4.5 |
-| 6 | The default check makes no model call. Real runs sit in a tagged suite with a hard counter. | Requirements 4.7 |
-| 7 | Small. When a part grows past what the design needs, it is cut and the cut is written in this plan. | Requirements 4.8 |
+| 1 | No private data. Every name, address and id is made up. Emails use `example.com`, addresses use `192.0.2.x`, paths use `/path/to/company`. | Project rule |
+| 2 | SDD harness code may be copied or adapted, with its maintainer's permission, only under `vendor/sdd-harness/`, each file with a first comment line naming its source, listed in `docs/SOURCES.md` and covered by `NOTICE`. Paths, names and ids of the install the reference copy came from are removed first. Working parts are not rebuilt just to swap in copied code. The overlap lint skips `vendor/` only. | Owner decision (`docs/DECISIONS.md`, decision 10) |
+| 3 | Nothing is read or written outside the project folder. Tests put every temporary file in `.tmp/` inside the project, never in the system temp folder. Real runs and browser runs too. One known exception: Claude Code itself writes its own session files under the user's home folder during a real run (decision 8). | Project rule |
+| 4 | Every outside service sits behind a small adapter with a fake. | Project rule |
+| 5 | Machine-level tools are optional integrations, off by default. The harness never installs or starts them. Nothing is installed with pip. | Project rule |
+| 6 | The default check makes no model call. Real runs sit in a tagged suite with a hard counter. | Project rule |
+| 7 | Small. When a part grows past what the design needs, it is cut and the cut is written in this plan. | Project rule |
 | 8 | Plain words in every document. No em dashes. A check scans for them. | Brief |
 
 ## 2. Layout of this repository
@@ -65,12 +66,12 @@ A company installs the harness into one folder, for example `/path/to/company/ag
 |---|---|---|---|
 | 1 | `harness/` | Harness | Code and `bin/`. Replaced on every update. Holds `VERSION` and `MANIFEST.json` (file hashes). |
 | 2 | `company.toml` | Company | The company table (section 5.2). |
-| 3 | `homes/skills.json`, `homes/rules.json` | Company | Homes of skills and of rules and facts (requirements 5, rows 4 and 5). |
-| 4 | `skills-index.json` | Company | The skills index (requirements 5, row 3). |
+| 3 | `homes/skills.json`, `homes/rules.json` | Company | Homes of skills and of rules and facts. |
+| 4 | `skills-index.json` | Company | The skills index. |
 | 5 | `skills/` | Company | The skills folder. Name is set in `company.toml`. The skill loop writes only here. |
 | 6 | `roles/<agent>.md` | Company | Hand-written role files, the six parts, no header. |
 | 7 | `roles/reviews/<agent>.md` | Company | Log of the review rounds and the dry run for each role file. |
-| 8 | `jobs.toml` | Company | The scheduler file (requirements 5, row 1). |
+| 8 | `jobs.toml` | Company | The scheduler file. |
 | 9 | `integrations.toml` | Company | Which optional tools are on and how they are reached. Off by default. |
 | 10 | `adapters/` | Company | The company's own adapters (chat tool, sender, poster, approval kinds, model call). |
 | 11 | `memory/` | Company | Notes files in the four tiers, owner corrections, conduct notes. |
@@ -183,7 +184,7 @@ Task messages and run history are not tables. They are records (5.3). The design
 
 ### 5.2 Company table (`company.toml`)
 
-This file did not exist in the first company's data, so it is designed here (requirements 5). It is the
+This file did not exist in the first company's data, so it is designed here. It is the
 single source for the generator, the block rules and the role file headers. Its shape is frozen in wave 1
 (`docs/COMPANY-TABLE.md`); later waves add fields, never rename them.
 
@@ -201,7 +202,7 @@ single source for the generator, the block rules and the role file headers. Its 
 Skills of an agent are not listed per agent. They come from `homes/skills.json`: a skill whose home is the
 agent, `lead:<its lead>` or `shared`. The generator joins each home entry to `skills-index.json` on
 `id` = `skill` to get the path and the one-line description, and fails on a skill missing from either file.
-`plan_owner` is read and kept but not used in the first build (question 16). Rules come from
+`plan_owner` is read and kept but not used in the first build (`docs/DECISIONS.md`, decision 7). Rules come from
 `homes/rules.json` the same way. Each skill and each rule has exactly one home, so the table stays the
 single source.
 
@@ -211,7 +212,7 @@ and whoever creates the task can set it either way. A kind not in the agent's `k
 its `checks`, is refused. `ach company check` fails on a kind without
 the flag.
 
-Service modes (question 7): `read-only` gives read and draft tools. `full` adds write tools. Send tools are
+Service modes (decision 3): `read-only` gives read and draft tools. `full` adds write tools. Send tools are
 never put on any agent's list. Sending is only done by the approval program.
 
 Developer helpers (design 6.2): `helpers` lists the explorer, tester, diff reviewer, desktop site check and
@@ -221,7 +222,7 @@ developer's run folder only, and only the developer gets the `Agent` tool. The r
 ### 5.3 Records (`state/records/<date>.jsonl`)
 
 One plain format for every step and handoff, so that a tracing tool or a replay script can read it later
-(requirements 3, design 14). One JSON object per line, written with one append call so parallel runs never
+(design 14). One JSON object per line, written with one append call so parallel runs never
 mix lines:
 
 | # | Field | Meaning |
@@ -243,7 +244,7 @@ The agent writes `result.json` in its run folder: `status` (`done`, `blocked`, `
 `repo` (optional path of a git repository the work changed, for the push gate), `post_id` (optional, for
 `post-live`), `screenshots` (optional `{desktop, phone}`), and for the checker `verdict` (`pass` or
 `reject`) and `reasons`. The runner validates it. A missing or broken
-file counts as a failed run (question 14: the safest reading, not the full later-phase item b).
+file counts as a failed run (decision 4: the safest reading, not the full later-phase item b).
 
 ### 5.5 Proof check protocol
 
@@ -302,7 +303,7 @@ Company command checks use exit codes 0, 1 and 3. Built in:
 | 6 | Developer work | `dev-task` proves the test command and both screenshots. "The diff is reviewed" is the checker's pass. The developer's kinds have `publishes = true`, so its tasks need both before they close. |
 | 7 | Same output | The first run sets the hash. Each later run with the same hash counts 1. Count 2 sets the task aside: two runs in a row that produced nothing new. Pinned in `tests/test_stuck.py`. |
 | 8 | Moving a task | `ach task move` changes agent, priority or due, or reopens a task. Only an `owner:` identity may set `done`, and only on a `needs_person` task (a person confirms it). Nothing else sets `done` except a passed check or checker. |
-| 9 | Lead reach | A lead may add a task or a message for any agent (design 6.7). Run-now, move and stop work only on its own agents' tasks. The owner may do all of them on any task. |
+| 9 | Lead reach | A lead may add a task for any agent (design 6.7). Message, run-now, move and stop work only on its own agents' tasks. The owner may do all of them on any task. |
 | 10 | Run-now | Creates the task (or takes a given one), runs it in the same process, and keeps going through check and checker rounds until the task leaves `open`, `taken`, `review` and `reviewing` (at most 3 review rounds, at most 2 fails). Then it prints the state, the summary and the messages. |
 | 11 | Checker's lead | The checker's `lead` is `owner-session`. It means no lead layer: the checker gets the shared and `checker` rules only. Rules homed `owner-session` go into no agent's files. `ach company check` refuses the home `lead:owner-session`. |
 | 12 | Monitor-only jobs | A failure of a job with `monitor_only = true` makes no task. It appears as one line in the daily report. |
@@ -423,10 +424,10 @@ Other behaviours with their own tests:
    `claude -p` (agent file, tools, service list, settings). Probe 2 tests rules files above the run folder
    at three levels: a fixture company rules file with a marker, directly above the run folder (controlled);
    this project's own local rules file (seen by a phrase it holds, not edited); and the user-level files
-   (cannot be planted, outside the project). It records which levels the run sees. The verdict goes into
-   the questions file.
+   (cannot be planted, outside the project). It records which levels the run sees. The verdict is
+   decision 1 in `docs/DECISIONS.md`.
 5. The two outcomes of probe 2, written down before the probe runs:
-   - Parent rules files do not load: the default `runs_dir` stays `state/runs/`. Check 6 places the fixture
+   - Parent rules files do not load: the default `runs_dir` stays in the company folder. Check 6 places the fixture
      company's marked rules file directly above the run folder and asserts the run does not see it.
    - Parent rules files load: `ach company check` refuses a `runs_dir` with a rules file in any folder from
      it up to the company folder's parent, and the go-live guide tells a company to set `runs_dir` to a
@@ -434,7 +435,7 @@ Other behaviours with their own tests:
      (both under `.tmp/real/`, nothing marked above the run folder) and asserts the run sees its lead's
      rules and not the fixture company's main rules file. Test row 29 proves the refusal.
    The levels the suite cannot control (this project's own local rules file, user-level files) are written
-   as known limits in the questions file and the go-live guide.
+   as known limits in decision 1 and the go-live guide.
 6. Probe 3 runs the default real `model` adapter command once from an empty folder and asserts from its
    transcript that the tool list is empty.
 7. Wave 8 suite: one fixture agent with a read tool, a send tool of a read-only service, and one tool left
@@ -492,7 +493,7 @@ Not built, with the room left for each:
 | h | Evaluation and scoring layer | Every step leaves a record in one plain format (5.3). |
 | i | History replay checker | Not built. The records and the company table are what it will read. |
 
-Also cut: a real Slack adapter (needs credentials, question 11), a Postgres driver (the SQL is portable,
+Also cut: a real Slack adapter (needs credentials, decision 5), a Postgres driver (the SQL is portable,
 the driver is a go-live adapter), a weekly report command (the reject count lives in `roles proposals`),
 copying docs into the company folder, and a recurring-task file for the daily plan (the design's plan
 script reads failed jobs, open tasks and due dates only; recurring work is a scheduler job that runs
@@ -500,7 +501,7 @@ script reads failed jobs, open tasks and due dates only; recurring work is a sch
 
 ## 13. Readings taken on open questions
 
-Full list with reasons in the questions file. In short:
+The readings that still hold, with reasons, are in `docs/DECISIONS.md`. In short:
 
 | # | Question | Reading taken |
 |---|---|---|
@@ -510,7 +511,7 @@ Full list with reasons in the questions file. In short:
 | 4 | Where task messages live | Records, not a third table. |
 | 5 | Housekeeping is "the SDD harness run" | Not built. Limits are written in file headers. |
 | 6 | Service modes against "send tools are left off" | `full` adds write tools. Send tools are never generated. |
-| 7 | Nested run folders and the parent rules file | Decided by the wave 1 probe. |
+| 7 | Nested run folders and the parent rules file | Decided by the wave 1 probe: parent files load (decision 1). |
 | 8 | Checker "adds a task" (design 2.7) or returns the same task (3.6) | Same task returns. The checker may add other tasks through `new_tasks`. |
 
 ## 14. Grill log
@@ -530,7 +531,7 @@ Found 8 serious and 14 minor items.
 | 7 | Push gate unspecified | Verdict records the tree hash; the gate compares; three fixture cases; hook wiring is a go-live step. |
 | 8 | Many behaviours had no test | Second test table in section 8, 19 rows. |
 | 9 | Developer helpers had no step | `helpers` in the table, generated for `developer` only, tested. |
-| 10 | "No valid result is a failure" touches later item b | Kept as the safest reading, question 14. |
+| 10 | "No valid result is a failure" touches later item b | Kept as the safest reading, decision 4. |
 | 11 | Detached processes and parallel writes | `tick --wait`, one append call per record, busy timeout. |
 | 12 | Killed runs leave tasks taken | The report lists `taken` and `reviewing` tasks older than `stuck_after_hours`. |
 | 13 | Privacy lint missed commits and copying | Lint covers commit messages, authors, untracked local folders and overlap with the reference copy. |
@@ -539,7 +540,7 @@ Found 8 serious and 14 minor items.
 | 16 | Wave order rework | Table shape frozen in wave 1, prompt test uses fixture notes, install smoke test in wave 2. |
 | 17 | `dev-task` and `post-live` dependencies | Poster fake adapter; `dev-task` checks files only. |
 | 18 | `page-live` unclear | URL or local file rule written, URL tested on a local server inside the test. |
-| 19 | Checker task or same task | Question 15, reading in section 13. |
+| 19 | Checker task or same task | Decision 6, reading in section 13. |
 | 20 | Role review only at the end | Round 1 in wave 2, rounds 2 and 3 in wave 8, log fields checked. |
 | 21 | Cuts | Weekly report command and docs copy cut. Tier override kept: the design allows it (section 7). |
 | 22 | Go-live checks not mapped | Section 10.5 names each check. |
@@ -560,7 +561,7 @@ Found 5 serious and 8 minor items.
 | 5 | Browser launcher path would be a machine path | `ACH_BROWSER` environment variable; without it the browser suite reports `UNPROVEN` and fails. |
 | 6 | Run counter reset on a clean checkout | Counter also kept in the build status file; the larger count wins. Probes are outside a pass. |
 | 7 | Accepted proposals break the dry-run hash | Stated: any role change needs a new dry run from the spare budget. |
-| 8 | Skills index and homes had no join | Join on `id` = `skill`; `plan_owner` kept but unused (question 16). |
+| 8 | Skills index and homes had no join | Join on `id` = `skill`; `plan_owner` kept but unused (decision 7). |
 | 9 | Tree hash had no source | Result names `repo`; the runner records the tree hash in the verdict record. |
 | 10 | Commit trailer email against the privacy lint | Build commits carry no trailer (the brief asks for no names of companies in commit messages). |
 | 11 | Ambiguities | Third reject goes to a person; open states of the job index spelled out; priority rule, promote, archive and fixture rules in section 6. |
@@ -577,7 +578,7 @@ Found 8 serious and 20 minor items.
 | 2 | `dev-task` waited for a checker pass that comes after it | Split: the check proves tests and screenshots; the checker covers the diff (rule 6). |
 | 3 | Site check had no part | `harness/sitecheck`, `ach sitecheck`, wave 3 with a fake launcher, wave 8 real render. |
 | 4 | Agent controlled the posted approval text | Post is built from the draft file plus its hash; summary is only a label (rule 14). Test row 24. |
-| 5 | Run folder default contradicted question 10; check 6 unclear | Both probe outcomes written in section 9.5, with the company check guard and test row 29. Question 10 updated. |
+| 5 | Run folder default contradicted the probe plan; check 6 unclear | Both probe outcomes written in section 9.5, with the company check guard and test row 29. Decision 1. |
 | 6 | Check command after an update would refuse real company data | Company mode of `ach-check`; installed copy defaults to it; test row 26. |
 | 7 | Checker's lead against the `owner-session` home | Rule 11 and test row 25. |
 | 8 | "No tools" only proven against a fake | Probe 3 and rule 15. Budget now 3 probes, 14 spare. |
@@ -609,13 +610,13 @@ Found 1 serious and 8 minor items.
 | # | Found | Change |
 |---|---|---|
 | 1 | Probe count and order disagreed; probe 3 needs the model adapter of wave 5 | Probes 1 and 2 end wave 1; the real model adapter and probe 3 start wave 5. Sections 7, 9 and the summary agree. |
-| 2 | Commit trailer against the privacy lint | No trailer, written in question 18. |
+| 2 | Commit trailer against the privacy lint | No trailer, decision 9. |
 | 3 | Wave 6 report needs routing records the runner writes only in wave 7 | Wave 6 test writes them from the fake ledger; runner copy in wave 7. |
 | 4 | Chat router approve and deny had no wave | Added to wave 4. |
 | 5 | Worked examples had no path | `EXAMPLES.md` in rule 13. |
-| 6 | Claude Code writes session files under the home folder | Known exception in rule 1.3 and question 17. |
+| 6 | Claude Code writes session files under the home folder | Known exception in rule 1.3 and decision 8. |
 | 7 | Two sources of `needs_review` | Either one flags the task, unless the kind is the auto-publish kind; an explicit choice wins. |
 | 8 | Business jobs had no commands | Fixture scripts in the example, checked by test row 28. |
 | 9 | Section 3 numbering | Fixed. |
 
-Phase B stops here: 4 passes done. No serious item is open. Open minor points live in the questions file.
+Phase B stops here: 4 passes done. No serious item is open. The readings taken on minor points are in `docs/DECISIONS.md`.

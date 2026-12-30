@@ -125,6 +125,36 @@ def privacy_lint(root: Path) -> list[Finding]:
     return findings
 
 
+# A clone does not have the build loop's local files, so no tracked file may point at them or at their
+# numbered questions, answer rounds or requirement sections. The facts a reader needs are in
+# docs/DECISIONS.md. `docs/BUILD-STATUS.md` is not listed: it is also the name of a hand-off project's own
+# status file, which the harness reads.
+MISSING_IN_CLONE = (
+    (re.compile(r"QUESTIONS\.md|ANSWERS\.md|REQUIREMENTS\.md|ERRORS\.md|\.sdd-loop|reference/sdd-harness"),
+     "points at a file a clone does not have"),
+    (re.compile(r"\b[Qq]uestions? \d+"), "names a numbered question a clone does not have"),
+    (re.compile(r"\b[Rr]equirements(?: section)? \d"), "names a requirements section a clone does not have"),
+    (re.compile(r"\b[Rr]ound \d+,? items?\b|\b[Oo]wner decision, round \d"),
+     "names an answer round a clone does not have"),
+    (re.compile(r"\bthe (?:project's )?questions file\b"), "points at a file a clone does not have"),
+)
+REFERENCE_LINT_SKIPS = ("harness/selfcheck/lints.py", "tests/test_selfcheck.py", ".gitignore")
+
+
+def reference_lint(root: Path) -> list[Finding]:
+    findings = []
+    for path in repo_files(root):
+        rel = path.relative_to(root).as_posix()
+        lines = _text_lines(path)
+        if lines is None or rel in REFERENCE_LINT_SKIPS:
+            continue
+        for number, line in enumerate(lines, start=1):
+            for pattern, message in MISSING_IN_CLONE:
+                if pattern.search(line):
+                    findings.append(Finding(rel, number, f"{message}: use docs/DECISIONS.md"))
+    return findings
+
+
 def em_dash_lint(root: Path) -> list[Finding]:
     findings = []
     for path in repo_files(root):
@@ -251,7 +281,7 @@ def overlap_lint(root: Path, reference: Path | None = None) -> list[Finding]:
     findings = []
     for path in repo_files(root):
         if path.relative_to(root).parts[:1] == ("vendor",):
-            continue  # adapted with permission, listed in docs/SOURCES.md (owner decision, round 2)
+            continue  # adapted with permission, listed in docs/SOURCES.md (docs/DECISIONS.md, decision 10)
         lines = _normal_lines(path)
         for i in range(len(lines) - OVERLAP_LINES + 1):
             if tuple(lines[i:i + OVERLAP_LINES]) in windows:

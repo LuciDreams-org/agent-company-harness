@@ -148,11 +148,12 @@ def settings_file(company: Company, homes: Homes, agent: Agent) -> str:
     """Block rules. Only `Read(...)` and `Edit(...)` deny entries work in Claude Code (design section 5)."""
     allowed = {s.path for s in _skills_of(company, homes, agent)}
     skills_rel = company.skills_dir.relative_to(company.root).as_posix()
-    # Runtime state, but not state/runs: the default runs folder lives there and a run reads its own folder.
-    # Model call folders hold prompts with every agent's notes; the skill loop and report files the same.
-    state = ["state/board.sqlite*", "state/records/**", "state/work/**", "state/outbox/**", "state/skill-backups/**",
-             "state/drafts/**", "state/model-calls/**", "state/skill-loop/**", "state/reports/**",
-             "state/fake-model/**", "state/roles/**", "state/snapshots/**", "state/integrations/**"]
+    # All runtime state, so a new folder under state/ is closed by default (the board, records, drafts, the
+    # crash log, model call prompts). The runs folder is never under state/ (the company table refuses it).
+    state = ["state/**"]
+    crash_log = company.crash_log.relative_to(company.root).as_posix()
+    if not crash_log.startswith("state/"):  # a crash log kept elsewhere is closed too: no fake failed jobs
+        state.append(crash_log)
     blocked = [f"{skills_rel}/_drafts/**", "memory/conduct/**", "integrations.toml", *state]
     for skill in homes.skills:
         if skill.path in allowed:

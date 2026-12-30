@@ -33,7 +33,7 @@ class TestHandoff(CompanyTest):
         self.status.write_text(f"STATUS: DONE\n\n- {self.task_id}: size chart built, tests passed\n")
         tick.tick(self.company, wait=True)
         self.assertEqual(self.state(), "done")
-        self.assertFalse((self.company / "state" / "runs").exists())  # no agent run, ever
+        self.assertFalse((self.company / "runs").exists())  # no agent run, ever
 
     def test_done_for_another_task_does_not_close_it(self):
         self.status.write_text("STATUS: DONE\n\n- t-0000000000: tests passed\n")

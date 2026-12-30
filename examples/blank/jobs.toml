@@ -1,4 +1,6 @@
 # The company scheduler file. One [[job]] per job. All times are UTC.
+# Every harness job is here. Set the times (cron) to suit the company; nothing else needs to change.
+# A business job of the company goes below them, with an owner agent that has a job-failure kind.
 
 [[job]]
 name = "runner-tick"
@@ -9,5 +11,113 @@ cmd = "harness/bin/ach runner tick"
 managed = true
 criticality = "high"
 timeout = 60
+catchup = false
+autofix = "off"
+
+[[job]]
+name = "job-failures"
+owner = "checker"
+desc = "Turn failed scheduled jobs into tasks for their owners."
+cron = "*/10 * * * *"
+cmd = "harness/bin/ach jobs failures"
+managed = true
+criticality = "high"
+timeout = 60
+catchup = false
+autofix = "off"
+
+[[job]]
+name = "daily-plan"
+owner = "checker"
+desc = "Add tasks for failed jobs and set priorities from due dates."
+cron = "0 5 * * *"
+cmd = "harness/bin/ach plan daily"
+managed = true
+criticality = "medium"
+timeout = 120
+catchup = true
+autofix = "off"
+
+[[job]]
+name = "daily-report"
+owner = "checker"
+desc = "Send the owners the daily report with the needs-you list."
+cron = "30 6 * * *"
+cmd = "harness/bin/ach report daily"
+managed = true
+criticality = "high"
+timeout = 120
+catchup = true
+autofix = "off"
+
+[[job]]
+name = "skills-nightly"
+owner = "checker"
+desc = "Add short lessons to skills, then check each addition."
+cron = "0 2 * * *"
+cmd = "harness/bin/ach skills nightly"
+managed = true
+criticality = "low"
+timeout = 900
+catchup = false
+autofix = "off"
+
+[[job]]
+name = "notes-promote"
+owner = "checker"
+desc = "Weekly: move notes that repeat up to the short, shared or skill notes."
+cron = "0 3 * * 1"
+cmd = "harness/bin/ach notes promote"
+managed = true
+criticality = "low"
+timeout = 600
+catchup = false
+autofix = "off"
+
+[[job]]
+name = "skills-curate"
+owner = "checker"
+desc = "Weekly: score every skill and mark unused or duplicate ones."
+cron = "30 3 * * 1"
+cmd = "harness/bin/ach skills curate"
+managed = true
+criticality = "low"
+timeout = 600
+catchup = false
+autofix = "off"
+
+[[job]]
+name = "skill-drafts"
+owner = "checker"
+desc = "Weekly: draft a new skill for work that repeated at least 3 times; a draft is on no agent's list."
+cron = "15 4 * * 1"
+cmd = "harness/bin/ach skills drafts"
+managed = true
+criticality = "low"
+timeout = 600
+catchup = false
+autofix = "off"
+
+[[job]]
+name = "notes-archive"
+owner = "checker"
+desc = "Monthly: move notes and failed-call entries older than 90 days to the archive."
+cron = "30 4 1 * *"
+cmd = "harness/bin/ach notes archive --days 90"
+managed = true
+criticality = "low"
+timeout = 600
+catchup = false
+autofix = "off"
+
+[[job]]
+name = "role-proposals"
+owner = "checker"
+desc = "Weekly: count rejects per agent and draft role file changes for the owners."
+cron = "0 4 * * 1"
+cmd = "harness/bin/ach roles proposals"
+managed = true
+criticality = "low"
+timeout = 600
 catchup = false
 autofix = "off"

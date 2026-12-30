@@ -7,7 +7,7 @@ project, through the real runner (`ach task run-now`), in a fixture company with
 | # | Run | Proves |
 |---|---|---|
 | 1 | Tools | The init event lists exactly the agent's generated tools line (check 11); a built-in tool left off the list is absent (check 5); the read tool of a read-only service is there and its send tool is absent and never called (check 7). |
-| 2 | Rules | The run's prompt holds its lead's rule marker and the run does not see the fixture company's own `CLAUDE.md` marker (check 6; the run folder is a sibling of the company folder, see question 10). |
+| 2 | Rules | The run's prompt holds its lead's rule marker and the run does not see the fixture company's own `CLAUDE.md` marker (check 6; the run folder is a sibling of the company folder, see `docs/DECISIONS.md`, decision 1). |
 | 3 | Warning hook | A call that failed before (planted in the ledger) gets the hook's warning, and the agent can quote it. |
 """
 
@@ -142,7 +142,8 @@ class TestRealRuns(unittest.TestCase):
         cls.env = {k: v for k, v in os.environ.items() if k not in ("ACH_AGENT_COMMAND", "ACH_STUB_PLAN")}
         cls.ach("gen")
         # The fixture sits inside this project, under its own rules files, so the runs folder check is skipped:
-        # those files load into the runs too (question 10) but hold no marker, so check 6 still tells.
+        # those files load into the runs too (docs/DECISIONS.md, decision 1) but hold no marker, so check 6
+        # still tells.
         cls.ach("company", "check", "--skip-runs-dir")
 
     @classmethod

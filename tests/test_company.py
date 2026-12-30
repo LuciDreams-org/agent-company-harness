@@ -4,13 +4,14 @@ import json
 import re
 import tempfile
 import time
+import tomllib
 import unittest
 from pathlib import Path
 
 from harness.company import check
 from harness.company.table import CompanyError, load
 from harness.generator import build
-from tests.support import EXAMPLE, copy_example
+from tests.support import EXAMPLE, ROOT, copy_example
 
 
 class TestCompanyTable(unittest.TestCase):
@@ -92,9 +93,27 @@ class TestHomesAndJobs(unittest.TestCase):
 
     def test_every_example_job_command_exists(self):
         jobs = check.load_jobs(load(self.company))
-        self.assertEqual(len(jobs), 15)
+        self.assertEqual(len(jobs), 17)
         (self.company / "scripts" / "stock-sync.sh").unlink()
         self.assertTrue(any("scripts/stock-sync.sh" in p for p in self.problems()))
+
+    def test_the_blank_and_example_jobs_files_hold_every_harness_job(self):
+        """Skill drafts and the notes archive are scheduled, and a new company gets
+        every harness job from the blank file, so it only sets times."""
+        from harness.cli import build_parser
+
+        blank = ROOT / "examples" / "blank" / "jobs.toml"
+        harness_jobs = {
+            name: {(j["name"], j["cmd"]) for j in tomllib.loads(path.read_text())["job"]
+                   if j["cmd"].startswith("harness/bin/ach ")}
+            for name, path in (("blank", blank), ("example", self.company / "jobs.toml"))}
+        self.assertEqual(harness_jobs["blank"], harness_jobs["example"])
+        commands = {cmd for _, cmd in harness_jobs["blank"]}
+        self.assertIn("harness/bin/ach skills drafts", commands)
+        self.assertIn("harness/bin/ach notes archive --days 90", commands)
+        parser, _ = build_parser()
+        for cmd in commands:
+            parser.parse_args(cmd.split()[1:])  # every job command is a real command line
 
     def test_job_owner_must_be_an_agent_or_project(self):
         path = self.company / "jobs.toml"
@@ -107,7 +126,7 @@ class TestHomesAndJobs(unittest.TestCase):
         self.assertTrue(any("would load into every run" in p for p in found))
         outside = Path(tempfile.mkdtemp()) / "agent-runs"
         toml = self.company / "company.toml"
-        toml.write_text(toml.read_text().replace('runs_dir = "state/runs"', f'runs_dir = "{outside}"'))
+        toml.write_text(toml.read_text().replace('runs_dir = "runs"', f'runs_dir = "{outside}"'))
         found = check.check(self.company, runs_dir=True)
         self.assertFalse(any(str(self.company) in p for p in found))
 
@@ -119,7 +138,7 @@ class TestHomesAndJobs(unittest.TestCase):
         self.assertFalse(suggested.is_relative_to(self.company))
         self.assertEqual(check.rules_above(suggested), [])
         toml = self.company / "company.toml"
-        toml.write_text(toml.read_text().replace('runs_dir = "state/runs"', f'runs_dir = "{suggested}"'))
+        toml.write_text(toml.read_text().replace('runs_dir = "runs"', f'runs_dir = "{suggested}"'))
         self.assertEqual([p for p in check.check(self.company, runs_dir=True) if p.startswith("runs_dir")], [])
 
 

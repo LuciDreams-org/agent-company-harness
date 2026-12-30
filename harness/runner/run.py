@@ -172,13 +172,14 @@ def run_env(company: Company, extra_env: dict[str, str] | None, markers: dict[st
     return env
 
 
-def _wait_unreaped(pid: int, timeout_s: float) -> bool:
-    """Wait until the process ends, without reaping it. False when the time limit passes first."""
-    deadline = time.monotonic() + timeout_s
+def _wait_unreaped(pid: int, timeout_s: float | None) -> bool:
+    """Wait until the process ends, without reaping it. False when the time limit passes first. No time
+    limit (None, the default of the company table) waits as long as the run takes."""
+    deadline = None if timeout_s is None else time.monotonic() + timeout_s
     while True:
         if os.waitid(os.P_PID, pid, os.WEXITED | os.WNOWAIT | os.WNOHANG) is not None:
             return True
-        if time.monotonic() >= deadline:
+        if deadline is not None and time.monotonic() >= deadline:
             return False
         time.sleep(0.05)
 

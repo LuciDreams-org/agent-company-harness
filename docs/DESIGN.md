@@ -182,7 +182,7 @@ The job `stock-sync` is a nightly script that copies stock levels into the onlin
 1. A coordinator starts each agent. Agents never start or message each other directly.
 2. The one exception is the `developer` agent. It may start helper subagents: a read-only code explorer, a tester, a diff reviewer, and site checks for desktop width and for phone width as two separate runs. Helpers run on the lighter model tier, at most 4 at a time.
 3. A department lead is a persona of the owner session for one department. A lead gives a task to one of its own agents on the board, with a priority and a due date.
-4. A lead can add messages to a task. The agent answers on the same task and can ask its lead a question there.
+4. A lead can add messages to a task of its own agents (an owner to any task). The agent answers on the same task and can ask its lead a question there.
 5. A lead can use the run-now option (section 2). The result comes back into the lead's chat, so a lead can work with an agent in one sitting.
 6. Each lead directs the agents of its own department. The owner session directs all of them.
 7. A request to another department's agent goes on the board as a task for that agent.

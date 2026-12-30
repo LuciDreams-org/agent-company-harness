@@ -12,6 +12,7 @@ __pycache__/
 .ruff_cache/
 .tmp/
 state/
+examples/*/runs/
 # build-loop steering files and reference copies: local only
 reference/
 docs/REQUIREMENTS.md

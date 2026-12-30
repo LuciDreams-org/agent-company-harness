@@ -106,7 +106,7 @@ class Company:
     adapters: dict[str, str]
     agent_command: list[str]
     test_command: list[str]
-    run_timeout_s: int
+    run_timeout_s: int | None
     desktop_width: int
     phone_width: int
     pass_env: tuple[str, ...] = ()  # extra environment names a run may see (for example a model login)
@@ -192,6 +192,18 @@ def _inside(root: Path, relative: str, where: str) -> Path:
     path = (root / relative).resolve()
     if not path.is_relative_to(root.resolve()):
         raise CompanyError(f"{where}: path must stay inside the company folder: {relative}")
+    return path
+
+
+def _runs_dir(root: Path, value: object) -> Path:
+    """The runs folder may lie anywhere except under `state/`: agents are denied Read and Edit on all of
+    `state/`, and a deny rule cannot leave a hole for the runs folder (a deny always wins)."""
+    if not isinstance(value, str) or not value:
+        raise CompanyError("[company] runs_dir must be a path")
+    path = (root / value).resolve()
+    if path.is_relative_to((root / "state").resolve()):
+        raise CompanyError(f"[company] runs_dir {value} is under state/, which agents may not read; use for "
+                           "example runs_dir = \"runs\"")
     return path
 
 
@@ -305,9 +317,13 @@ def load(root: Path) -> Company:
             raise CompanyError(f"[runner] agent_command: unknown placeholder {sorted(unknown)}")
     site = _table(raw.get("site_check", {}), "[site_check]")
     stuck = _int(info.get("stuck_after_hours", 6), "[company] stuck_after_hours")
-    run_timeout = _int(runner.get("run_timeout_s", 3600), "[runner] run_timeout_s")
-    if run_timeout <= 0:
-        raise CompanyError("[runner] run_timeout_s must be above 0")
+    # No time limit unless the table sets one (the first build has none; the option stays for a company
+    # that wants it). The daily report still lists runs that look stuck.
+    run_timeout = None
+    if "run_timeout_s" in runner:
+        run_timeout = _int(runner["run_timeout_s"], "[runner] run_timeout_s")
+        if run_timeout <= 0:
+            raise CompanyError("[runner] run_timeout_s must be above 0 (leave it out for no time limit)")
     test_command = runner.get("test_command", [])
     if not isinstance(test_command, list) or not all(isinstance(p, str) for p in test_command):
         raise CompanyError("[runner] test_command must be a list of strings")
@@ -325,7 +341,7 @@ def load(root: Path) -> Company:
         skills_dir=_inside(root, info.get("skills_dir", "skills"), "skills_dir"),
         scheduler_file=_inside(root, info.get("scheduler_file", "jobs.toml"), "scheduler_file"),
         crash_log=_inside(root, info.get("crash_log", "state/crash.jsonl"), "crash_log"),
-        runs_dir=(root / info.get("runs_dir", "state/runs")).resolve(),
+        runs_dir=_runs_dir(root, info.get("runs_dir", "runs")),
         auto_publish_kind=info.get("auto_publish_kind", ""),
         owners=owners,
         skill_loop=skill_loop,

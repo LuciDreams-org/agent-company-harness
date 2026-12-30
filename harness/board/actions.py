@@ -69,6 +69,8 @@ def message(conn, company: Company, task_id: str, *, who: str, text: str) -> dic
     if not text.strip():
         raise board.TaskError("a message needs text")
     task = board.get(conn, task_id)
+    if who.startswith("lead:"):  # a lead messages only its own agents' tasks (an owner any task)
+        reach.require_direct(company, who, task, "message")
     records.write(company.root, "message", who=who, what=text.strip(), task_id=task_id)
     if reach.may_reopen_by_message(company, who, task):
         task = board.set_state(conn, company.root, task_id, "open", f"reopened by a message from {who}", who=who,
@@ -130,7 +132,7 @@ def stop(conn, company: Company, task_id: str, *, who: str, reason: str = "") ->
 
 
 def stop_running(conn, company: Company, task: dict, *, who: str, reason: str = "") -> dict:
-    """An owner stops a task a run holds (Round 3, item 1): the task is set aside for a person first, so the
+    """An owner stops a task a run holds (docs/DECISIONS.md, decision 11): the task is set aside for a person first, so the
     run's own end changes nothing; then the run's process group is ended, and an end record says who stopped
     it. Leads and agents are refused, and so is any command inside an agent run."""
     if os.environ.get("ACH_RUN_ID"):

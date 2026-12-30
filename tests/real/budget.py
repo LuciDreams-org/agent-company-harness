@@ -1,20 +1,18 @@
 """Hard counter for real agent runs: they cost shared quota.
 
 Every real run calls `spend(label)` first. It refuses unless ACH_REAL_RUNS=1, and refuses past the total
-limit. The count is the larger of the local log (.tmp/real-runs.log) and the `Real runs used:` line of
-docs/BUILD-STATUS.md (when that local file exists), so a clean checkout does not reset it.
+limit. The count is the number of lines in the local log (.tmp/real-runs.log), which is never committed
+and never cleaned by the checks.
 """
 
 from __future__ import annotations
 
 import os
-import re
 from datetime import UTC, datetime
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 LOG = ROOT / ".tmp" / "real-runs.log"
-STATUS = ROOT / "docs" / "BUILD-STATUS.md"
 TOTAL_LIMIT = 30
 
 
@@ -23,12 +21,7 @@ class BudgetError(RuntimeError):
 
 
 def used() -> int:
-    from_log = len(LOG.read_text(encoding="utf-8").splitlines()) if LOG.is_file() else 0
-    from_status = 0
-    if STATUS.is_file():
-        match = re.search(r"Real runs used: (\d+)", STATUS.read_text(encoding="utf-8"))
-        from_status = int(match.group(1)) if match else 0
-    return max(from_log, from_status)
+    return len(LOG.read_text(encoding="utf-8").splitlines()) if LOG.is_file() else 0
 
 
 def enabled() -> bool:

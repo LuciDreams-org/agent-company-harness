@@ -1,8 +1,8 @@
 """Who may do what on the board (docs/BUILD-PLAN.md section 6, rules 8 and 9).
 
 Identities: `owner:<name>` (named in `[company].owners`), `lead:<name>` (a lead in the table), an agent name,
-`job:<name>` and `runner`. A lead may add a task or a message for any agent. Run-now, move and stop work
-only on its own agents' tasks. An owner may do all of them on any task. Identity is not a wall: these
+`job:<name>` and `runner`. A lead may add a task for any agent. Message, run-now, move and stop work only
+on its own agents' tasks. An owner may do all of them on any task. Identity is not a wall: these
 guards stop mistakes, not deliberate misuse (plan section 4).
 """
 

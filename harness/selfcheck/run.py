@@ -85,7 +85,7 @@ DEFAULT_GROUPS: list[tuple[str, Callable[[], tuple[bool, str]]]] = [
     ("privacy lint", _findings_group(lambda root: (
         lints.privacy_lint(root) + lints.git_history_lint(root)
         + lints.tracked_local_lint(root) + lints.overlap_lint(root)))),
-    ("docs lint", _findings_group(lints.em_dash_lint)),
+    ("docs lint", _findings_group(lambda root: lints.em_dash_lint(root) + lints.reference_lint(root))),
     ("sql lint", _findings_group(lints.sql_lint)),
     ("unit and flow tests", lambda: _unittest("tests")),
     ("example company", _example_company),

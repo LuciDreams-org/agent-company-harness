@@ -79,6 +79,16 @@ class TestOtherLints(unittest.TestCase):
         (tmp / "notes.txt").write_bytes(b"\xff\xfe stray bytes\nwrite to someone@" + b"realcompany.co\n")
         self.assertEqual(len(lints.privacy_lint(tmp)), 1)
 
+    def test_a_pointer_to_a_file_or_question_a_clone_lacks_is_found(self):
+        tmp = Path(tempfile.mkdtemp())
+        subprocess.run(["git", "init", "-q", str(tmp)], check=True)
+        lines = ["see docs/QUESTIONS" + ".md", "as in question" + " 10", "per requirements" + " 4.3",
+                 "Round 3" + ", item 1", "listed in the questions" + " file", "see docs/DECISIONS.md, decision 4",
+                 "status `question` goes to a person", "review rounds 2 and 3"]
+        (tmp / "guide.md").write_text("\n".join(lines) + "\n")
+        found = lints.reference_lint(tmp)
+        self.assertEqual([f.line for f in found], [1, 2, 3, 4, 5])
+
     def test_deleted_private_data_in_history_is_found(self):
         tmp = Path(tempfile.mkdtemp())
         git = ["git", "-C", str(tmp), "-c", "user.name=t", "-c", "user.email=t@example.com"]

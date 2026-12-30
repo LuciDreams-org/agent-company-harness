@@ -19,8 +19,8 @@ in `<company>/harness/`). Run every command from `<company>`.
 
 | # | Step | Command | Changes outside the folder | Undo |
 |---|---|---|---|---|
-| 1 | **Put the run folder where no rules file sits above it.** Claude Code loads every `CLAUDE.md`, `CLAUDE.local.md` and `.claude/rules` in the folders above the folder it starts in (probe 2, question 10). A run folder under such a file would load the owners' own rules into every agent. Set `[runner] runs_dir` in `company.toml` to a folder with no rules file in it or above it. | `harness/bin/ach company check` must say `company check: clean`, with no `runs_dir:` line. | Makes the runs folder if it does not exist. | Set `runs_dir` back; delete the new folder. |
-| 2 | **Add the task runner to the company scheduler** as one job, for example every 5 minutes. Add the other harness jobs of `jobs.toml` the same way (failed jobs, daily plan, daily report, nightly skill loop, weekly promote, curator, reject count). | The scheduler entry runs `cd <company> && harness/bin/ach runner tick`. Try it once by hand first. | One entry per job in the company's scheduler. | Remove the entries. Tasks already on the board stay; nothing else changes. |
+| 1 | **Put the run folder where no rules file sits above it.** Claude Code loads every `CLAUDE.md`, `CLAUDE.local.md` and `.claude/rules` in the folders above the folder it starts in (`docs/DECISIONS.md`, decision 1). A run folder under such a file would load the owners' own rules into every agent. Set `runs_dir` under `[company]` in `company.toml` to a folder with no rules file in it or above it; when the check finds one, it prints the exact line to set. | `harness/bin/ach company check` must say `company check: clean`, with no `runs_dir:` line. | Makes the runs folder if it does not exist. | Set `runs_dir` back; delete the new folder. |
+| 2 | **Add the task runner to the company scheduler** as one job, for example every 5 minutes. Add the other harness jobs of the company's own `jobs.toml` (in the company folder; a new install gets all of them from `examples/blank/jobs.toml`) the same way: failed jobs, daily plan, daily report, nightly skill loop, weekly promote, weekly curator, weekly new skill drafts (`ach skills drafts`), monthly notes archive (`ach notes archive --days 90`) and weekly reject count. Only the times need setting. | The scheduler entry runs `cd <company> && harness/bin/ach runner tick`. Try it once by hand first. | One entry per job in the company's scheduler. | Remove the entries. Tasks already on the board stay; nothing else changes. |
 | 3 | **Write the chat adapter** (`adapters.chat`, `post(company_root, text)`) and point `company.toml` at it. | `harness/bin/ach report daily` posts the report once; check that it arrives. | Posts in the company's chat. | Point `adapters.chat` back at the fake. |
 | 4 | **Put the chat router in front of the chat bridge.** For each message, the bridge runs the router with the chat user it knows and posts the router's reply. | `harness/bin/ach chat route --from <chat user> --text "<message>"` | The bridge's configuration. | Remove the router call from the bridge. |
 | 5 | **Add "needs you" to the daily digest.** | `harness/bin/ach task list --state needs_person` and `harness/bin/ach approve list` give the lines; the daily report's part 1 holds the same list. | The digest script. | Remove the lines from the digest. |
@@ -99,8 +99,11 @@ Inside a run, the only `ach` on the PATH is `harness/bin/run/ach`. It allows thr
 shape, with every path inside the run folder: `ach facts extract`, `ach task show` for the run's own task,
 and `ach sitecheck`. The full command line refuses everything else while the run's `ACH_RUN_ID` marker is
 set. A run sees only an allowlisted environment (`runner.pass_env`),
-so the scheduler's keys stay out, and nothing it started outlives it. But every agent has Bash. A run can
-call the full command line with the marker dropped and an owner's name, or open the board database itself.
+so the scheduler's keys stay out, and nothing it started outlives it. The generated deny list closes the
+Read and Edit tools on all of `state/` (a new folder there is closed too) and on the crash log; the runs
+folder is never under `state/`. But a deny rule binds only the Read and Edit tools, and every agent has
+Bash. A run can call the full command line with the marker dropped and an owner's name, or open the board
+database itself.
 Two proof checks also act on what the agent writes: `page-live` fetches the address the agent names, and
 `dev-task` runs `runner.test_command` in the repository the agent names. A company that needs a wall adds
 one:
@@ -112,13 +115,15 @@ one:
 3. Put the push gate on the server side as well (a required check on the site repository that runs the
    same `ach gate push`), because a local hook can be skipped.
 4. Model calls with no tools (promote, nightly additions, facts, role diagnosis) start in a folder under
-   the company's `state/`. A rules file above the company folder loads into them too (question 24 (p)). Such
+   the company's `state/`. A rules file above the company folder loads into them too (`docs/DECISIONS.md`, decision 2). Such
    a call has no tools, so the file can only colour an answer the script checks anyway. To avoid even that,
    keep the company folder outside any folder with a rules file.
 5. Start the agent runs themselves under a third login, which cannot write `state/` at all (the runner
    writes the board and the records; the run only writes its own run folder). `runner.agent_command` can
-   begin with the command that switches login. Then a run cannot mark its own approval request approved
-   in the board database.
+   begin with the command that switches login, for example
+   `agent_command = ["sudo", "-u", "ach-agent", "--", "claude", "-p", "--agent", "{agent}", ...]` with the
+   rest of the default command after it, and a sudo rule that lets the runner's login start only `claude`
+   as `ach-agent`. Then a run cannot mark its own approval request approved in the board database.
 6. Point `runner.test_command` at a script that refuses any repository outside the company's own list, and
    runs the tests under the agent login, so the `dev-task` check never runs agent-written code with the
    runner's keys. Leave the `page-live` check off agents whose pages are not public.

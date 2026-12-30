@@ -39,6 +39,19 @@ class TestReach(LeadsTest):
         task_id = self.add(agent="social", kind="post", who="lead:finance", title="share the month")
         self.assertEqual(self.task(task_id)["created_by"], "lead:finance")
 
+    def test_lead_cannot_message_another_departments_task(self):
+        task_id = self.add()
+        proc = self.ach("task", "message", task_id, "--text", "drop the margins part", "--as", "lead:marketing",
+                        check=False)
+        self.assertEqual(proc.returncode, 1)
+        self.assertIn("may not message", proc.stderr)
+        self.assertNotIn("drop the margins part", self.ach("task", "show", task_id).stdout)
+        self.ach("task", "message", task_id, "--text", "add the margins part", "--as", "lead:finance")
+        self.ach("task", "message", task_id, "--text", "and the stock part", "--as", "owner:maya")
+        shown = self.ach("task", "show", task_id).stdout
+        self.assertIn("add the margins part", shown)
+        self.assertIn("and the stock part", shown)
+
     def test_lead_cannot_move_stop_or_run_another_departments_task(self):
         task_id = self.add()
         for args in (("move", task_id, "--priority", "1"), ("stop", task_id), ("run-now", "--task", task_id)):
@@ -97,7 +110,7 @@ class TestReach(LeadsTest):
 
 
 class TestOwnerStop(LeadsTest):
-    """Round 3, item 1: an owner stops a task a run holds; the run's processes end; a person decides next."""
+    """Decision 11: an owner stops a task a run holds; the run's processes end; a person decides next."""
 
     def wait_for(self, check, seconds=15.0):
         deadline = time.monotonic() + seconds
@@ -177,8 +190,9 @@ class TestQuestionAndMessages(LeadsTest):
         self.assertEqual(task["fail_count"], 0)  # a question is not a failure
         self.assertIn("Which month?", task["state_reason"])
 
-        self.ach("task", "message", task_id, "--text", "Use November.", "--as", "lead:marketing")
-        self.assertEqual(self.task(task_id)["state"], "needs_person")  # another department's lead
+        proc = self.ach("task", "message", task_id, "--text", "Use November.", "--as", "lead:marketing", check=False)
+        self.assertEqual(proc.returncode, 1)  # another department's lead
+        self.assertEqual(self.task(task_id)["state"], "needs_person")
         self.ach("task", "message", task_id, "--text", "I think so", "--as", "finance")
         self.assertEqual(self.task(task_id)["state"], "needs_person")  # the agent itself
 
@@ -200,7 +214,7 @@ class TestQuestionAndMessages(LeadsTest):
         self.plan({"monthly numbers": [{"files": {"report.md": "x\n"},
                                         "result": {"status": "done", "summary": "s", "outputs": ["report.md"]}}]})
         self.ach("runner", "tick", "--wait")
-        seen = next((self.company / "state" / "runs").glob("*/prompt-seen.md")).read_text()
+        seen = next((self.company / "runs").glob("*/prompt-seen.md")).read_text()
         self.assertIn("MESSAGE-MARKER", seen)
 
 

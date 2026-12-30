@@ -161,7 +161,7 @@ class TestBlockRules(GeneratorTest):
     def test_memory_and_model_calls_guarded(self):
         deny = json.loads(self.file("social/settings.json"))["permissions"]["deny"]
         self.assertIn("Edit(/${COMPANY}/memory/**)", deny)
-        self.assertIn("Read(/${COMPANY}/state/model-calls/**)", deny)
+        self.assertIn("Read(/${COMPANY}/state/**)", deny)  # model call prompts live under state/
         self.assertIn("Read(/${COMPANY}/memory/conduct/**)", deny)
 
     def test_other_skills_blocked_own_skills_open(self):
@@ -179,7 +179,7 @@ class TestBlockRules(GeneratorTest):
             self.assertIn(f"Edit(/${{COMPANY}}/{path})", deny)
 
     def test_run_folders_are_never_blocked(self):
-        runs = load(self.company).runs_dir.relative_to(self.company).as_posix()  # state/runs
+        runs = load(self.company).runs_dir.relative_to(self.company).as_posix()  # runs
         for name in load(self.company).agents:
             for entry in json.loads(self.file(f"{name}/settings.json"))["permissions"]["deny"]:
                 if "/${RUNS}/" in entry:  # only checker-<run id> folders, never a plain run folder
@@ -189,6 +189,18 @@ class TestBlockRules(GeneratorTest):
                 covers = pattern == "**" or runs == pattern or (pattern.endswith("/**") and
                                                                  f"{runs}/".startswith(pattern[:-2]))
                 self.assertFalse(covers, f"{name}: {entry} blocks the run's own folder")
+
+    def test_all_of_state_is_closed_so_a_new_state_folder_is_closed_too(self):
+        """Decision 15: one entry for all of state/ (the crash log included), not a list of folders."""
+        for name in load(self.company).agents:
+            deny = json.loads(self.file(f"{name}/settings.json"))["permissions"]["deny"]
+            self.assertIn("Read(/${COMPANY}/state/**)", deny, name)
+            self.assertIn("Edit(/${COMPANY}/state/**)", deny, name)
+        toml = self.company / "company.toml"
+        toml.write_text(toml.read_text().replace('runs_dir = "runs"', 'runs_dir = "state/runs"'))
+        with self.assertRaises(CompanyError) as caught:
+            load(self.company)
+        self.assertIn("under state/", str(caught.exception))
 
     def test_other_agents_summaries_blocked(self):
         deny = json.loads(self.file("finance/settings.json"))["permissions"]["deny"]
@@ -215,7 +227,7 @@ class TestBlockRules(GeneratorTest):
             build.build(load(self.company))
 
     def test_board_side_files_blocked(self):
-        self.assertIn("Read(/${COMPANY}/state/board.sqlite*)", self.file("ops/settings.json"))
+        self.assertIn("Read(/${COMPANY}/state/**)", self.file("ops/settings.json"))  # the board is state/board.sqlite
 
     def test_other_leads_facts_blocked(self):
         self.assertIn("Read(/${COMPANY}/facts/returns.md)", self.file("finance/settings.json"))
@@ -275,7 +287,7 @@ class TestRunFolderUsesGeneratedFiles(CompanyTest):
         self.plan({"filled": [done_step()]})
         self.ach("task", "add", "--agent", "finance", "--title", "filled", "--kind", "report")
         self.ach("runner", "tick", "--wait")
-        run_dir = next((self.company / "state" / "runs").iterdir())
+        run_dir = next((self.company / "runs").iterdir())
         for path in (run_dir / ".claude" / "settings.json", run_dir / ".claude" / "agents" / "finance.md",
                      run_dir / "prompt-seen.md"):
             text = path.read_text()

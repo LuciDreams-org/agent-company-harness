@@ -181,7 +181,7 @@ class TestOffAndOn(IntegrationRun):
             proc = self.ach("company", "check", "--skip-runs-dir", check=False)
             self.assertEqual(proc.returncode, 1, bad)
             self.assertIn(words, proc.stdout + proc.stderr, bad)
-        run_dir = self.company / "state" / "runs"
+        run_dir = self.company / "runs"
         before = sorted(run_dir.iterdir()) if run_dir.is_dir() else []
         self.ach("task", "add", "--agent", "finance", "--kind", "report", "--title", "count")
         self.ach("runner", "tick", "--wait", check=False)

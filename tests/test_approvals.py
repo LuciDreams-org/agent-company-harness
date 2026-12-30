@@ -166,7 +166,7 @@ class TestFilingAndPost(ApprovalTest):
 
     def test_prompt_names_the_requestable_kinds(self):
         self.file_one(verdict=None)  # only the maker's prompt
-        prompt = next((self.company / "state" / "runs").rglob("prompt.md")).read_text()
+        prompt = next((self.company / "runs").rglob("prompt.md")).read_text()
         self.assertIn("Kinds you may request: email, post.", prompt)
 
     def test_only_enabled_kinds_can_be_requested(self):
@@ -363,7 +363,7 @@ class TestAnswers(ApprovalTest):
 
 
 class TestApprovalWaitsForTheChecker(ApprovalTest):
-    """Round 4 items 1 and 2: an approval of a task that needs review is tied to the checker's verdict."""
+    """Decision 13: an approval of a task that needs review is tied to the checker's verdict."""
 
     def test_a_request_waits_for_the_checker_and_cannot_be_approved_or_performed(self):
         self.file_one(verdict=None)
@@ -402,7 +402,7 @@ class TestApprovalWaitsForTheChecker(ApprovalTest):
         (self.company / "state" / "stub-steps.json").unlink()
         self.ach("runner", "tick", "--wait")
         self.ach("runner", "tick", "--wait")
-        first, second = self.approvals()
+        first, second = sorted(self.approvals(), key=lambda a: a["filed_round"])
         self.assertEqual(first["review"], "withdrawn")
         self.assertEqual((second["state"], second["review"], second["filed_round"]), ("pending", "passed", 1))
         self.ach("approve", second["id"])
@@ -411,14 +411,14 @@ class TestApprovalWaitsForTheChecker(ApprovalTest):
     def test_the_checker_prompt_names_the_draft_as_text_that_will_be_sent(self):
         self.file_one()
         [approval] = self.approvals()
-        prompts = [p.read_text() for p in (self.company / "state" / "runs").rglob("prompt.md")]
+        prompts = [p.read_text() for p in (self.company / "runs").rglob("prompt.md")]
         checker = [p for p in prompts if "# Work to review" in p]
         self.assertEqual(len(checker), 1)
         self.assertIn(f"(sha256 {approval['draft_hash']}): this text will be sent or published", checker[0])
 
     def test_a_draft_changed_before_the_checker_pass_is_withdrawn(self):
         self.file_one(verdict=None)
-        draft = next((self.company / "state" / "runs").rglob("draft.txt"))
+        draft = next((self.company / "runs").rglob("draft.txt"))
         draft.write_text(EMAIL.replace("ready", "late"))  # the checker would see other text than the copy
         plan = json.loads(self.plan_file.read_text())
         plan["checker:wheel note"] = [{"result": {"status": "done", "summary": "s", "verdict": "pass"}}]

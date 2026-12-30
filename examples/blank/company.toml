@@ -7,7 +7,7 @@ skills_dir = "skills"
 scheduler_file = "jobs.toml"
 crash_log = "state/crash.jsonl"
 # Put runs outside any folder that has a Claude Code rules file (CLAUDE.md) above it.
-runs_dir = "state/runs"
+runs_dir = "runs"
 owners = [{ name = "owner", chat_users = ["owner"] }]
 
 [[agent]]
@@ -22,4 +22,4 @@ needs_review = false
 kinds = [{ name = "review", publishes = false }]
 
 [runner]
-run_timeout_s = 3600
+# No time limit per run unless you set one, for example: run_timeout_s = 3600

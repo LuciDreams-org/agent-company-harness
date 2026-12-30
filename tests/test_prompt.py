@@ -25,7 +25,7 @@ class TestPromptOrder(CompanyTest):
         self.plan({"order test": [done_step()]})
         self.ach("task", "add", "--agent", "content-writer", "--title", "order test", "--kind", "research")
         self.ach("runner", "tick", "--wait")
-        seen = next((self.company / "state" / "runs").glob("*/prompt-seen.md")).read_text()
+        seen = next((self.company / "runs").glob("*/prompt-seen.md")).read_text()
         positions = [seen.index(m) for m in ("RULE-MARKER", prompt.RULES_WIN, "NOTE-MARKER", "SHARED-MARKER",
                                              "Task t-")]
         self.assertEqual(positions, sorted(positions))

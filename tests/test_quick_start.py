@@ -1,4 +1,4 @@
-"""The README quick start runs as written from the checkout, so it cannot go stale (Round 4, item 3).
+"""The README quick start runs as written from the checkout, so it cannot go stale (docs/DECISIONS.md, decision 18).
 
 The commands of the `sh` block under "## Quick start" run in bash with `set -e`, from the repository root.
 One change: `company check` gets `--skip-runs-dir`, because this test's scratch folder must stay inside the

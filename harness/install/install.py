@@ -2,7 +2,8 @@
 
 It writes only inside the target folder: `<folder>/harness/harness/` (the code), `<folder>/harness/bin/`,
 `<folder>/harness/vendor/` (files adapted from the SDD harness), `<folder>/harness/VERSION`, `<folder>/harness/MANIFEST.json`, each company file from `examples/blank/`
-that is missing, and `state/.gitignore` (so the working state is never committed) if it is missing. The
+that is missing, and `state/.gitignore` and `runs/.gitignore` (so the working state and the default runs
+folder are never committed) if they are missing. The
 repository's `docs/` folder is not copied: the docs stay in the harness checkout. It never overwrites a company file and never touches the machine (no shell profile, no
 scheduler entry, no file in the home folder, no global setting).
 """
@@ -20,8 +21,8 @@ SKIP_PARTS = {"__pycache__", ".pytest_cache"}
 SKIP_SUFFIXES = (".pyc", ".pyo")
 BLANK = REPO / "examples" / "blank"
 MANIFEST = "MANIFEST.json"
-STATE_IGNORE = "state/.gitignore"
-STATE_IGNORE_TEXT = "# The harness keeps its working state here. It is never committed.\n*\n"
+IGNORE_FILES = ("state/.gitignore", "runs/.gitignore")
+STATE_IGNORE_TEXT = "# The harness keeps its working state or its run folders here. They are never committed.\n*\n"
 
 
 class InstallError(ValueError):
@@ -95,9 +96,10 @@ def install(folder: Path, *, into: bool = False) -> list[str]:
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(BLANK / rel, target)
         added.append(rel.as_posix())
-    ignore = safe_target(folder, Path(STATE_IGNORE))
-    if not ignore.exists():  # the working state (board, records, runs, drafts, outbox) is never committed
-        ignore.parent.mkdir(parents=True, exist_ok=True)
-        ignore.write_text(STATE_IGNORE_TEXT, encoding="utf-8")
-        added.append(STATE_IGNORE)
+    for rel in IGNORE_FILES:  # the working state and the default runs folder are never committed
+        ignore = safe_target(folder, Path(rel))
+        if not ignore.exists():
+            ignore.parent.mkdir(parents=True, exist_ok=True)
+            ignore.write_text(STATE_IGNORE_TEXT, encoding="utf-8")
+            added.append(rel)
     return added

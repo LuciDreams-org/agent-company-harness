@@ -7,7 +7,7 @@ import unittest
 from harness.board import db
 from harness.board import tasks as board
 from harness.runner import run, tick
-from tests.support import CompanyTest, done_step
+from tests.support import ROOT, CompanyTest, done_step
 
 
 class RunnerGuardTest(CompanyTest):
@@ -52,6 +52,17 @@ class TestRunnerErrors(RunnerGuardTest):
         task = self.task(task_id)
         self.assertEqual(task["state"], "open")
         self.assertIn(f"exit code {run.TIMEOUT_EXIT}", task["state_reason"])
+
+    def test_no_time_limit_unless_the_table_sets_one(self):
+        from harness.company.table import load
+
+        self.assertIsNone(load(self.company).run_timeout_s)
+        blank = (ROOT / "examples" / "blank" / "company.toml").read_text()
+        self.assertNotIn("\nrun_timeout_s", blank)  # the blank table leaves it off too
+        self.plan({"slow but fine": [dict(done_step(), sleep=1.5)]})
+        task_id = self.add("slow but fine")
+        tick.tick(self.company, wait=True)
+        self.assertEqual(self.task(task_id)["state"], "done")
 
     def test_nothing_the_agent_started_outlives_its_run(self):
         self.plan({"leave a loop": [dict(done_step(), background={"seconds": 1.5, "file": "late.txt"})]})

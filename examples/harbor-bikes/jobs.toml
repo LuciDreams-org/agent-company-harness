@@ -87,6 +87,30 @@ catchup = false
 autofix = "off"
 
 [[job]]
+name = "skill-drafts"
+owner = "ops"
+desc = "Weekly: draft a new skill for work that repeated at least 3 times; a draft is on no agent's list."
+cron = "15 4 * * 1"
+cmd = "harness/bin/ach skills drafts"
+managed = true
+criticality = "low"
+timeout = 600
+catchup = false
+autofix = "off"
+
+[[job]]
+name = "notes-archive"
+owner = "ops"
+desc = "Monthly: move notes and failed-call entries older than 90 days to the archive."
+cron = "30 4 1 * *"
+cmd = "harness/bin/ach notes archive --days 90"
+managed = true
+criticality = "low"
+timeout = 600
+catchup = false
+autofix = "off"
+
+[[job]]
 name = "role-proposals"
 owner = "ops"
 desc = "Weekly: count rejects per agent and draft role file changes for the owners."
