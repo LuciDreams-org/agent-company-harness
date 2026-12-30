@@ -145,6 +145,22 @@ company's `marketing-lead` leads the content writer and the social agent. Who lo
 and in what order, is one small table in `docs/DESIGN.md` section 18. An approver row with
 `agent = "lead"` lets each lead answer the approval requests of its own agents.
 
+## Runs inside a code project
+
+A developer run can start inside a copy of a code project, so it uses the project's own `CLAUDE.md`,
+commands and helper agents. Name the folder of copies with `work_copies` on the agent's row, then give a
+task `ach task add --agent developer --kind script --project <name> ...`. The harness's own limits win:
+before each run the copy is checked, and a project file that would add a tool, a server, a permission or a
+hook stops the run. The example company's developer has one made-up project, `work/shop-site`. See
+`docs/DESIGN.md` section 20 and `docs/GO-LIVE.md` section 8.
+
+## Service tools after approval
+
+An approval kind may name one service tool in `[approvals.service_tools]`. After an owner (or an approver
+agent) approves a request of that kind, the harness calls that tool once, with the approved draft as its
+input. No agent calls it. The example's `file-share` kind uses the made-up drive service's `share_file`
+tool. See `docs/DESIGN.md` section 19.
+
 Decisions taken where the design left a choice are in `docs/DECISIONS.md`.
 
 License: MIT. Parts are adapted from the SDD harness with its maintainer's permission: see `NOTICE`.

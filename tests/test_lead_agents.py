@@ -369,8 +369,8 @@ class TestTheLeadApproves(LeadTest):
     def test_the_lead_approves_its_agents_post_after_accepting_it(self):
         path = self.company / "company.toml"
         path.write_text(path.read_text().replace(
-            'enabled = ["email", "post"]',
-            'enabled = ["email", "post"]\nagent_approval = true\n\n[[approvals.approver]]\nkind = "post"\n'
+            'enabled = ["email", "post", "file-share"]',
+            'enabled = ["email", "post", "file-share"]\nagent_approval = true\n\n[[approvals.approver]]\nkind = "post"\n'
             'agent = "lead"\ndaily_limit = 5\nwait_minutes = 0\n'))
         company = load(self.company)
         self.assertEqual(company.approver_for("post", "social").agent, "marketing-lead")

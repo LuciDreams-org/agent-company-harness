@@ -26,6 +26,8 @@ A step may hold:
     commands  argument lists run one after the other in the run folder with the run's environment, as the
               agent's Bash would (`ach` is then the run's own `ach`); after the files, before the sleep
     helpers   [{"helper": name, "prompt": brief}] reported as Agent tool calls (helper briefs)
+    where     true: write the working folder and the command's arguments to where-seen.json in the run folder
+    project_files  {relative path: text} written in the folder the run started in (a work copy's code)
     usage     figures for the init and result events (default: fixed made-up ones, FIXED_USAGE); false for none
 
 The step counter per key lives in <company>/state/stub-steps.json. The last step repeats.
@@ -89,8 +91,12 @@ def main() -> int:
     counter_file.write_text(json.dumps(counters), encoding="utf-8")
     step = steps[min(index, len(steps) - 1)]
 
-    run_dir = Path.cwd()
+    # A run in a work copy starts in the project; its run folder is then named by ACH_RUN_DIR.
+    run_dir = Path(os.environ.get("ACH_RUN_DIR") or Path.cwd())
     (run_dir / "prompt-seen.md").write_text(prompt, encoding="utf-8")
+    if step.get("where"):
+        (run_dir / "where-seen.json").write_text(json.dumps({"cwd": str(Path.cwd()), "argv": sys.argv[1:]}),
+                                                  encoding="utf-8")
     for number, tool in enumerate(step.get("tools", []), start=1):
         _transcript_line({"type": "assistant", "message": {"content": [
             {"type": "tool_use", "id": f"u{number}", "name": tool, "input": {}}]}})
@@ -112,6 +118,10 @@ def main() -> int:
         path.write_text(text, encoding="utf-8")
     for name, target in step.get("links", {}).items():
         (run_dir / name).symlink_to(target)
+    for name, text in step.get("project_files", {}).items():  # a code change in the folder the run started in
+        path = Path.cwd() / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
     if step.get("env"):
         (run_dir / "env-seen.json").write_text(json.dumps(dict(os.environ), sort_keys=True), encoding="utf-8")
     for rel, text in step.get("append", {}).items():  # as if another program (a router) wrote during the run

@@ -36,7 +36,8 @@ def new_id(prefix: str) -> str:
 
 def add(conn: sqlite3.Connection, company: Path, *, title: str, agent: str, source: str, created_by: str,
         body: str = "", kind: str = "", priority: int = 2, due: str | None = None, check_name: str = "",
-        needs_review: bool = False, job_name: str | None = None, parent_id: str | None = None) -> dict:
+        needs_review: bool = False, job_name: str | None = None, parent_id: str | None = None,
+        project: str = "") -> dict:
     if not title.strip():
         raise TaskError("a task needs a title")
     if not agent.strip():
@@ -50,10 +51,10 @@ def add(conn: sqlite3.Connection, company: Path, *, title: str, agent: str, sour
     try:
         conn.execute(
             "INSERT INTO tasks (id, title, body, agent, kind, source, created_by, priority, due, check_name, "
-            "needs_review, job_name, parent_id, created_at, updated_at) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "needs_review, job_name, parent_id, created_at, updated_at, project) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (task_id, title.strip(), body, agent.strip(), kind, source, created_by, priority, due, check_name,
-             1 if needs_review else 0, job_name, parent_id, ts, ts),
+             1 if needs_review else 0, job_name, parent_id, ts, ts, project),
         )
     except sqlite3.IntegrityError as exc:
         if job_name and ("job_name" in str(exc) or "tasks_one_open_per_job" in str(exc)):

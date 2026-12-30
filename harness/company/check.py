@@ -101,6 +101,19 @@ def check_runs_dir(company: Company) -> list[str]:
     return problems
 
 
+def check_work_copies(company: Company) -> list[str]:
+    """The same for a work copies folder (design section 20): a run in a copy loads every rules file in the
+    folders above the copy, and the copy's own files are checked before each run."""
+    problems = []
+    for agent in company.agents.values():
+        if agent.work_copies:
+            folder = Path(agent.work_copies)
+            folder = (folder if folder.is_absolute() else company.root / folder).resolve()  # the path Claude Code walks
+            problems += [f"agent {agent.name}: work_copies: {found} would load into every project run; move the "
+                         "folder to one with no rules file above it" for found in rules_above(folder)]
+    return problems
+
+
 def rules_above(folder: Path) -> list[Path]:
     return [f / name for f in (folder, *folder.parents) for name in RULES_FILES if (f / name).exists()]
 
@@ -148,6 +161,6 @@ def check(root: Path, *, runs_dir: bool = True) -> list[str]:
             integrations.for_run(company, agent)
     except integrations.IntegrationError as exc:
         problems.append(str(exc))
-    if runs_dir:
-        problems += check_runs_dir(company)
+    if runs_dir:  # where runs happen on this machine: skipped with --skip-runs-dir, like the runs folder
+        problems += check_runs_dir(company) + check_work_copies(company)
     return problems

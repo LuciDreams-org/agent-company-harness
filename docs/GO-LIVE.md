@@ -188,3 +188,32 @@ Steps:
 takes its task back when its parts are ready. Before you hand it real work, give it three review rounds
 and a dry run like any agent (`harness/bin/ach roles check --final`). A lead as approver
 (`agent = "lead"`) follows the steps above; it answers a part's request only after it accepted the part.
+
+**Service tools.** A kind in `[approvals.service_tools]` (`docs/DESIGN.md`, section 19) runs one service
+tool after approval, with the service's server from the table and the runner's environment: under item 2
+of section 5 that is the owners' login. Approve one test request first, with a draft that does no harm (a
+share with yourself), and look at the service. An "outcome unknown" request is settled by hand with
+`harness/bin/ach approve resolve` after you looked at the service; nothing is tried again by itself.
+
+## 8. Runs inside a code project
+
+A developer run can start inside a copy of a code project (`docs/DESIGN.md`, section 20), so it uses the
+project's own commands and helper agents. It is off until the developer's row names `work_copies`.
+
+1. Make one folder for the copies, outside the company's `state/` and runs folders, and clone each
+   project into it (one folder each). Give the agent login of section 5, item 5 write access to the copies
+   and nothing above them.
+2. Add `work_copies = "<that folder>"` to the developer's row, then `harness/bin/ach company check`.
+3. Look at each project's `.claude` folders and `CLAUDE.md` files before the first task. The run is
+   refused if they hold hooks, plugins, servers, allow rules, environment settings, a helper agent with
+   no tools line or with a tool the developer lacks, a link, or an import from outside the project. Move
+   such settings out of the project's files (for example into a person's own `settings.local.json`
+   outside the copy) rather than loosening the developer's tools.
+4. Give one task with `harness/bin/ach task add --agent developer --kind <kind> --project <name> ...`.
+   Its first record says "run starts in project <name>" and lists the project helpers it may start.
+5. The gaps that Claude Code does not close for such a run are listed in the design's section 20. The
+   login wall of section 5 covers them: the agent login reaches only the copies, the run folder and the
+   company files it must read; the scheduler's login has no Claude Code settings, agents or memory of its
+   own.
+6. Undo: remove `work_copies` from the row. A task that still names a project then goes to a person at
+   run start; stop it with `harness/bin/ach task stop` and add it again without `--project`.

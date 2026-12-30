@@ -71,6 +71,7 @@ class Agent:
     helpers: tuple[Helper, ...] = ()
     blocked_paths: tuple[str, ...] = ()  # more paths this agent may not open with Read or Edit
     leads: tuple[str, ...] = ()  # a lead agent: the agents it hands parts to and reviews (design section 18)
+    work_copies: str = ""  # the folder of code project copies its runs may start in (design section 20)
 
     def kind(self, name: str) -> Kind | None:
         return next((k for k in self.kinds if k.name == name), None)
@@ -132,6 +133,8 @@ class Company:
     blocked_paths: tuple[str, ...] = ()  # more paths no agent may open with Read or Edit
     agent_approval: bool = False  # the one switch: false turns every approver row off at once
     approvers: tuple[Approver, ...] = ()
+    # Approval kind -> the one service tool the runner side calls after approval (design section 19).
+    service_tools: dict[str, str] = field(default_factory=dict)
     raw: dict = field(repr=False, default_factory=dict)
 
     def approver_for(self, kind: str, requester: str) -> Approver | None:
@@ -313,7 +316,36 @@ def _agent(data: dict) -> Agent:
         model=_str(data, "model", where), tools=_tools(data, "tools", where), services=tuple(services),
         checks=checks, default_check=default_check, needs_review=needs_review, kinds=tuple(kinds),
         helpers=tuple(helpers), blocked_paths=_blocked_paths(data, where), leads=_strs(data, "leads", where),
+        work_copies=_work_copies(data, where),
     )
+
+
+def _work_copies(data: dict, where: str) -> str:
+    value = data.get("work_copies", "")
+    if not isinstance(value, str):
+        raise CompanyError(f"{where}: work_copies must be one folder (text)")
+    if value and (value != value.strip() or value.startswith("~") or ".." in Path(value).parts
+                  or not plain_path(value.removeprefix("/"))):
+        raise CompanyError(f"{where}: work_copies {value!r} is not a plain folder path")
+    return value.rstrip("/")
+
+
+def _check_work_copies(root: Path, runs_dir: Path, agents: dict[str, Agent]) -> None:
+    """The folder must not hold the company folder, and must not lie in its state or runs folders. Only a
+    maker may have it: not the checker and not a lead agent (it does none of the work itself)."""
+    for agent in agents.values():
+        if not agent.work_copies:
+            continue
+        where = f"agent {agent.name}: work_copies"
+        if agent.name == "checker" or agent.leads:
+            raise CompanyError(f"{where}: only a maker agent runs in a project (not the checker or a lead agent)")
+        folder = Path(agent.work_copies)
+        folder = (folder if folder.is_absolute() else root / folder).resolve()
+        real_root = root.resolve()
+        if real_root.is_relative_to(folder):
+            raise CompanyError(f"{where} holds the company folder")
+        if folder.is_relative_to(real_root / "state") or folder.is_relative_to(runs_dir.resolve()):
+            raise CompanyError(f"{where} lies in the company's state or runs folder")
 
 
 def _check_leads(agents: dict[str, Agent]) -> None:
@@ -332,6 +364,34 @@ def _check_leads(agents: dict[str, Agent]) -> None:
     for name, lead in led_by.items():
         if agents[name].leads:
             raise CompanyError(f"agent {name} is a lead agent and is led by {lead}: one level of leads only")
+
+
+def service_tool_parts(tool: str) -> tuple[str, str]:
+    """`mcp__<service>__<tool>` -> (service, tool name the server knows). Empty parts when it is not one."""
+    match = re.fullmatch(r"mcp__([A-Za-z0-9_-]+?)__([A-Za-z0-9_-]+)", tool)
+    return (match.group(1), match.group(2)) if match else ("", "")
+
+
+def _service_tools(approvals: dict, services: dict[str, Service], adapters: object) -> dict[str, str]:
+    """`[approvals.service_tools]`: kind = "mcp__<service>__<tool>". The tool must be one of a listed service's
+    send tools (never on an agent's list), and a kind has either a program in [adapters] or a service tool, never both."""
+    rows = _table(approvals.get("service_tools", {}), "[approvals.service_tools]")
+    found: dict[str, str] = {}
+    for kind, tool in rows.items():
+        where = f"[approvals.service_tools] {kind}"
+        if not re.fullmatch(r"[a-z][a-z0-9-]*", kind):
+            raise CompanyError(f"{where}: {kind!r} is not a plain lower-case kind name")
+        if not isinstance(tool, str):
+            raise CompanyError(f"{where}: must be one tool name (text)")
+        service, _ = service_tool_parts(tool)
+        if not service or service not in services:
+            raise CompanyError(f"{where}: {tool!r} is not mcp__<service>__<tool> for a listed [[service]]")
+        if tool not in services[service].send_tools:  # a send tool is on no agent's list: no agent calls it
+            raise CompanyError(f"{where}: {tool} is not one of service {service}'s send_tools")
+        if isinstance(adapters, dict) and kind in adapters:
+            raise CompanyError(f"{where}: kind {kind} also has a program in [adapters]; name one way to carry it out")
+        found[kind] = tool
+    return found
 
 
 def _approvers(approvals: dict, agents: dict[str, Agent]) -> tuple[bool, tuple[Approver, ...]]:
@@ -499,6 +559,7 @@ def load(root: Path) -> Company:
         blocked_paths=_blocked_paths(info, "[company]"),
         agent_approval=agent_approval,
         approvers=approvers,
+        service_tools=_service_tools(approvals, services, raw.get("adapters", {})),
         raw=raw,
     )
     # Imported here, not at the top: tiers reads this module's Company.
@@ -508,4 +569,5 @@ def load(root: Path) -> Company:
             raise CompanyError(f"[[approvals.approver]]: kind {row.kind} is blocked (tier 3); no agent approves it")
         if row.kind not in company.approvals_enabled:
             raise CompanyError(f"[[approvals.approver]]: kind {row.kind} is not on the enabled list")
+    _check_work_copies(root, company.runs_dir, agents)
     return company

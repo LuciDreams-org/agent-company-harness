@@ -7,6 +7,7 @@ person moved or stopped the task changes nothing.
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import os
@@ -31,6 +32,7 @@ from harness.integrations import config as integrations
 from harness.integrations import routing
 from harness.leads import flow as leads
 from harness.memory import failures, notes
+from harness.projects import copies
 from harness.runner import prompt as prompts
 from harness.runner import review, transcript
 from harness.scores import brief as scores_brief
@@ -150,11 +152,33 @@ def prepare_run_dir(company: Company, agent: str, run_id: str, prompt_text: str,
     return run_dir
 
 
-def _command(company: Company, agent: str, run_dir: Path) -> list[str]:
+def _command(company: Company, agent: str, run_dir: Path, project: Path | None = None) -> list[str]:
     values = {"agent": agent, "mcp_config": str(run_dir / "mcp.json"), "run_dir": str(run_dir),
               "prompt_file": str(run_dir / "prompt.md"), "company": str(company.root),
               "python": sys.executable, "harness": str(Path(__file__).resolve().parents[1])}
-    return [part.format(**values) for part in company.agent_command]
+    command = [part.format(**values) for part in company.agent_command]
+    if project is not None:  # a run in a work copy (design section 20)
+        values |= {"settings": str(run_dir / ".claude" / "settings.json"), "agents": str(run_dir / copies.AGENTS_FILE)}
+        command += [part.format(**values) for part in copies.PROJECT_ARGS]
+    return command
+
+
+def prepare_project(company: Company, agent: str, task: dict, run_id: str, run_dir: Path, copy: Path) -> None:
+    """Check the work copy and write the run's own agents and block rules for it (design section 20).
+    Raises `ProjectError` before anything starts."""
+    own = company.agents[agent]
+    taken = {agent, *(h.name for h in own.helpers), *company.agents}
+    helpers = copies.scan(copy, copies.tools_line(run_dir, agent), taken)
+    settings_path = run_dir / ".claude" / "settings.json"
+    settings = json.loads(settings_path.read_text(encoding="utf-8"))
+    settings.setdefault("permissions", {}).setdefault("deny", []).extend(copies.deny_rules(copy))
+    settings_path.write_text(json.dumps(settings, indent=2) + "\n", encoding="utf-8")
+    (run_dir / copies.AGENTS_FILE).write_text(json.dumps(copies.agents_file(run_dir, agent, helpers), indent=2) + "\n",
+                                              encoding="utf-8")
+    records.write(company.root, "note", who="runner", what=f"run starts in project {task['project']}",
+                  task_id=task["id"], run_id=run_id,
+                  detail={"layer": "runner", "project": task["project"], "path": str(copy),
+                          "project_helpers": helpers})
 
 
 # The environment a run sees: these names and prefixes from the runner's own environment, plus the table's
@@ -194,15 +218,20 @@ def _wait_unreaped(pid: int, timeout_s: float | None, stop=None) -> bool:
 
 
 def execute(company: Company, agent: str, run_dir: Path, task_id: str, run_id: str,
-            extra_env: dict[str, str] | None = None) -> tuple[int, float]:
-    env = run_env(company, extra_env, {"ACH_RUN_ID": run_id, "ACH_TASK_ID": task_id, "ACH_AGENT": agent,
-                                       "ACH_COMPANY": str(company.root), "ACH_COMPANY_DIR": str(company.root)})
+            extra_env: dict[str, str] | None = None, project: Path | None = None) -> tuple[int, float]:
+    """`project`: the work copy the run starts in (design section 20); None starts it in its run folder."""
+    markers = {"ACH_RUN_ID": run_id, "ACH_TASK_ID": task_id, "ACH_AGENT": agent,
+               "ACH_COMPANY": str(company.root), "ACH_COMPANY_DIR": str(company.root)}
+    if project is not None:
+        markers["ACH_RUN_DIR"] = str(run_dir)  # the result is written there, not in the working folder
+    env = run_env(company, extra_env, markers)
     started = time.monotonic()
     with (run_dir / "prompt.md").open("rb") as stdin, (run_dir / "transcript.jsonl").open("wb") as out, \
             (run_dir / "stderr.txt").open("wb") as err:
         try:
             # Own process group, so a timeout also stops what the agent started (tools, servers).
-            proc = subprocess.Popen(_command(company, agent, run_dir), cwd=run_dir, stdin=stdin, stdout=out,
+            proc = subprocess.Popen(_command(company, agent, run_dir, project), cwd=project or run_dir,
+                                    stdin=stdin, stdout=out,
                                     stderr=err, env=env, start_new_session=True)
         except OSError as exc:
             err.write(f"agent command cannot start: {exc}\n".encode())
@@ -424,6 +453,7 @@ def _run(conn, company: Company, task: dict, checker: bool) -> RunOutcome:
     company.agent(agent)  # raises CompanyError for an agent not on the roster
     run_id = board.new_id("r")
     lead_shown: frozenset[str] = frozenset()
+    copy: Path | None = None  # the work copy a maker's run starts in (design section 20)
     if checker:
         path = review.work_file(company, task["id"])
         if not path.is_file():
@@ -445,11 +475,19 @@ def _run(conn, company: Company, task: dict, checker: bool) -> RunOutcome:
                                   review=shown, questions=asked, first=not leads.live_parts(conn, task["id"]))
     else:
         kinds = tuple(k for k in company.approvals_enabled if not tiers.why_not_requestable(company, k))
-        text = prompts.build(company.root, task, agent, closed=board.last_closed(conn, agent), approval_kinds=kinds)
+        # A task that names a work copy starts inside it; a bad copy stops the run before it starts.
+        copy = copies.resolve(company, agent, task["project"]) if task.get("project") else None
+        where = (str(copy), str((company.runs_dir / run_id).resolve())) if copy else ("", "")
+        text = prompts.build(company.root, task, agent, closed=board.last_closed(conn, agent), approval_kinds=kinds,
+                             service_tools=company.service_tools, project=where)
     extra = integrations.for_run(company, agent)  # an invalid integrations.toml stops the run before it starts
     run_dir = prepare_run_dir(company, agent, run_id, text, extra)
-    started = datetime.now(UTC).replace(microsecond=0)
-    exit_code, duration = execute(company, agent, run_dir, task["id"], run_id, extra.env)
+    # One run at a time in one copy, from its check to its end: the copy checked is the copy the run starts in.
+    with copies.held(company, copy) if copy is not None else contextlib.nullcontext():
+        if copy is not None:
+            prepare_project(company, agent, task, run_id, run_dir, copy)
+        started = datetime.now(UTC).replace(microsecond=0)
+        exit_code, duration = execute(company, agent, run_dir, task["id"], run_id, extra.env, project=copy)
     _copy_facts_log(company, agent, task["id"], run_id, run_dir)
     failed_facts = _facts_failure(run_dir)
     if failed_facts is not None:

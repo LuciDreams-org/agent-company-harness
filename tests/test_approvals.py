@@ -176,7 +176,10 @@ class TestFilingAndPost(ApprovalTest):
     def test_prompt_names_the_requestable_kinds(self):
         self.file_one(verdict=None)  # only the maker's prompt
         prompt = next((self.company / "runs").rglob("prompt.md")).read_text()
-        self.assertIn("Kinds you may request: email, post.", prompt)
+        self.assertIn("Kinds you may request: email, post, file-share.", prompt)
+        self.assertIn("A file-share draft is one JSON object: the input of the service tool "
+                      "mcp__drive__share_file", prompt)
+        self.assertIn("Kind: reply-draft\n", prompt)  # the task's kind, so the agent does not guess it
 
     def test_only_enabled_kinds_can_be_requested(self):
         task_id = self.file_one(kind="invoice", draft="pay 10\n")
@@ -204,7 +207,7 @@ class TestFilingAndPost(ApprovalTest):
 
     def test_blocked_kind_is_refused_even_when_enabled_and_overridden(self):
         table = self.company / "company.toml"
-        table.write_text(table.read_text().replace('enabled = ["email", "post"]',
+        table.write_text(table.read_text().replace('enabled = ["email", "post", "file-share"]',
                                                    'enabled = ["email", "post", "money-out"]\n'
                                                    'tiers = { money-out = 2 }'))
         self.ach("gen")
@@ -339,8 +342,9 @@ class TestAnswers(ApprovalTest):
 
     def test_a_kind_blocked_after_the_request_is_not_performed(self):
         table = self.company / "company.toml"
-        table.write_text(table.read_text().replace('enabled = ["email", "post"]',
-                                                   'enabled = ["email", "post"]\ntiers = { email = 3 }'))
+        table.write_text(table.read_text().replace('enabled = ["email", "post", "file-share"]',
+                                                   'enabled = ["email", "post", "file-share"]\n'
+                                                   'tiers = { email = 3 }'))
         self.ach("gen")
         self.assertEqual(self.ach("approve", self.approval_id, check=False).returncode, 1)
         self.assertEqual(self.approvals()[0]["state"], "refused")

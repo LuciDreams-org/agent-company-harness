@@ -40,7 +40,7 @@ def why_not_requestable(company: Company, kind: str) -> str:
         return f"kind {kind} is not on the enabled list"
     if found < ASK:
         return f"kind {kind} is tier {found}: it needs no person, so no request"
-    adapter = company.adapters.get(kind, "")
+    adapter = company.adapters.get(kind, "") or company.service_tools.get(kind, "")
     if not adapter:
-        return f"kind {kind} has no program in [adapters]"
+        return f"kind {kind} has no program in [adapters] and no tool in [approvals.service_tools]"
     return ""

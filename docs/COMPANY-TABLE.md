@@ -62,12 +62,14 @@ One block per connected service (an MCP server).
 | 11 | `helpers` | Developer only. List of `{ name, description, tools, model }`. |
 | 12 | `blocked_paths` | Optional. More paths this agent only may not open with the Read and Edit tools, on top of `[company] blocked_paths`. Same rules as there (section 1, row 10). |
 | 13 | `leads` | Optional. Makes this agent a lead agent (`docs/DESIGN.md`, section 18): the roster agents it hands parts to and reviews. Not the checker, not itself; each agent has at most one lead agent; a lead agent is not led and has no `helpers`. Its tasks need a kind of their own, for example `campaign`; it needs no check. |
+| 14 | `work_copies` | Optional, off when missing. The folder (absolute, or relative to the company folder) that holds this agent's copies of code projects, one folder each (`docs/DESIGN.md`, section 20). A task may then name one copy with `ach task add --project <name>`, and its run starts inside that copy. Only a maker: not the checker, not a lead agent. Refused: `~`, `..`, a folder that holds the company folder, and one in its `state/` or runs folder. `ach company check` names any Claude Code rules file above the folder (skipped with `--skip-runs-dir`). Before each such run the copy's own `.claude` folders and `CLAUDE.md` files are checked; one finding sends the task to a person. |
 
 ## 5. `[approvals]`, `[adapters]`, `[runner]`, `[site_check]`
 
 | # | Field | Meaning |
 |---|---|---|
-| 1 | `approvals.enabled` | Action kinds agents may request. Each needs its own tested program. A kind is requestable only when it is enabled, in tier 2 and has a program. |
+| 1 | `approvals.enabled` | Action kinds agents may request. Each needs its own tested program, or one service tool (row 2c). A kind is requestable only when it is enabled, in tier 2 and has a program or a service tool. |
+| 2c | `[approvals.service_tools]` | Optional table `kind = "mcp__<service>__<tool>"` (`docs/DESIGN.md`, section 19). An approved request of that kind is carried out by the runner's side with one call of that tool, with the approved draft (one JSON object) as its input; no agent calls it. The tool must be one of a `[[service]]`'s `send_tools`: those are never on an agent's list, so no agent can call it unapproved. A kind has a program in `[adapters]` or a service tool, never both. The service's `mcp` entry is a local program (`command`, `args`, `env`) or an HTTP address (`type = "http"`, `url`, `headers`), and runs with the runner's environment. |
 | 2 | `approvals.tiers` | Optional table `kind = tier` that changes the default tier list (`harness/approvals/tiers.py`). A kind blocked in the default list (tier 3: `money-out`, `delete-backup`) stays blocked; there is no bypass. |
 | 2a | `approvals.agent_approval` | Optional, `false` by default. The one switch for approver agents: `false` turns every `[[approvals.approver]]` row off at once, and an agent's approval that is not carried out yet goes back to the owners on the next pass. |
 | 2b | `[[approvals.approver]]` | Optional rows that hand a kind of request to one approver agent (`docs/DESIGN.md`, section 17). Fields: `kind` (an enabled kind, never a tier 3 one), `agent` (a roster agent, not `checker`; or `"lead"`: the requesting agent's lead agent, so each lead approves for its own agents only and a request from an agent with no lead agent goes to the owners), `for` (optional list of requesting agents; empty or missing means every agent; a row that names the agent wins over one for every agent), `daily_limit` (required, 1 to 100 answers a UTC day; past it requests go to the owners; an agent with several rows is held to the smallest) and `wait_minutes` (optional, 0 to 1440, default 10: how long an agent's approval waits before it is carried out, so an owner can deny it). One row per kind and requesting agent; an agent in its own `for` list is refused. Nothing is handed over unless a row says so. |
@@ -84,7 +86,8 @@ and `Subject:` lines, a blank line, then the body. A reply in an existing thread
 message id it answers, such as `<abc@example.com>`) and, if wanted, `References:` before the blank line;
 the chat post then starts with "Reply in thread: <subject>", and the sender gets the ids as its `thread`
 argument (a sender with no `thread` argument sends no reply, see `adapters.*` above). A post draft is the
-post text (at most 280 characters).
+post text (at most 280 characters). A draft for a kind with a service tool is one JSON object, the tool's
+input; the chat post shows the tool and the input.
 The draft is copied to `state/drafts/<request id>/` and hashed. The chat post shows the draft verbatim with
 its hash; the agent's `summary` is shown only as a label. An owner answers with `approve <id>` or
 `deny <id>` in chat, or `ach approve <id>` / `ach deny <id>`. Approving performs the action once; a draft

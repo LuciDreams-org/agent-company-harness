@@ -65,6 +65,10 @@ def draft_hash(path: Path) -> str:
 
 
 def _program_module(company: Company, kind: str):
+    if kind in company.service_tools:
+        # Imported here, not at the top: the service tool program imports NotSent from this module.
+        from harness.approvals.kinds import service_tool
+        return service_tool
     spec = company.adapters.get(kind, "")
     module_name = spec.partition(":")[0]
     try:
@@ -77,7 +81,10 @@ def draft_lines(company: Company, kind: str, draft: str) -> list[str]:
     """What will be done, line by line, as the kind's program shows it (the chat post and the approver
     agent see the same lines)."""
     module = _program_module(company, kind)
-    lines = module.post_lines(draft) if hasattr(module, "post_lines") else [draft.rstrip("\n")]
+    if kind in company.service_tools:
+        lines = module.post_lines(company.service_tools[kind], draft)
+    else:
+        lines = module.post_lines(draft) if hasattr(module, "post_lines") else [draft.rstrip("\n")]
     return [line for chunk in lines for line in (chunk.split("\n") if chunk else [""])]
 
 
@@ -520,13 +527,27 @@ def carry_out(conn, company: Company, approval_id: str, *, by_agent: str = "") -
         data = copy.read_bytes() if copy.is_file() and not copy.is_symlink() else b""
         if hashlib.sha256(data).hexdigest() != approval["draft_hash"]:  # one read: the bytes checked are the bytes sent
             raise ApprovalError("the draft changed after it was requested")
-        program = load_adapter(company.adapters[approval["kind"]], company.root)
+        tool = company.service_tools.get(approval["kind"], "")
+        if tool:  # the runner's side calls the one service tool the table names, with the checked bytes
+            service_tool = _program_module(company, approval["kind"])
+            problem = service_tool.check_draft(data.decode("utf-8"))
+            if problem:
+                raise ApprovalError(problem)
+
+            def program(company, approval, draft):
+                return service_tool.perform(company, approval, draft, tool=tool)
+            refused_by_service = service_tool.ServiceRefused
+        else:
+            program = load_adapter(company.adapters[approval["kind"]], company.root)
+            refused_by_service = ()
     except Exception as exc:  # noqa: BLE001 (nothing ran: a refusal)
         return _refuse(conn, company, approval, exc)
     try:
         done = program(company, approval, data.decode("utf-8"))
     except NotSent as exc:
         return _not_sent(conn, company, approval, exc)
+    except refused_by_service as exc:
+        return _refuse(conn, company, approval, exc, said=True)
     except BaseException as exc:
         # The program failed or was interrupted after it started: it may or may not have sent. The request stays
         # `performing`, is listed as "outcome unknown", and is never performed again; an owner settles it with
@@ -542,7 +563,9 @@ def carry_out(conn, company: Company, approval_id: str, *, by_agent: str = "") -
                  (done, _now(), approval_id))
     records.write(company.root, "approval", who="runner", what=f"performed: {done}", task_id=approval["task_id"],
                   ended="performed", detail={"approval_id": approval_id, "outcome": done,
-                                             "approved_by": approval["decided_by"] or ""})
+                                             "approved_by": approval["decided_by"] or "",
+                                             **({"service_tool": tool, "draft_hash": approval["draft_hash"]}
+                                                if tool else {})})
     return get(conn, approval_id)
 
 
@@ -557,8 +580,9 @@ def _not_sent(conn, company: Company, approval: dict, exc: NotSent) -> dict:
     return get(conn, approval["id"])
 
 
-def _refuse(conn, company: Company, approval: dict, exc: BaseException) -> dict:
-    reason = str(exc) if isinstance(exc, ApprovalError) else f"{type(exc).__name__}: {exc}"[:500]
+def _refuse(conn, company: Company, approval: dict, exc: BaseException, said: bool = False) -> dict:
+    """`said`: the service itself answered that the call failed; its words are the reason."""
+    reason = str(exc)[:500] if isinstance(exc, ApprovalError) or said else f"{type(exc).__name__}: {exc}"[:500]
     conn.execute("UPDATE approvals SET state = 'refused', refusal = ? WHERE id = ? AND state = 'performing'",
                  (reason, approval["id"]))
     records.write(company.root, "approval", who="runner", what=f"refused: {reason}"[:300], task_id=approval["task_id"],

@@ -130,7 +130,8 @@ class TestHomesAndJobs(unittest.TestCase):
         toml = self.company / "company.toml"
         toml.write_text(toml.read_text().replace('runs_dir = "runs"', f'runs_dir = "{outside}"'))
         found = check.check(self.company, runs_dir=True)
-        self.assertFalse(any(str(self.company) in p for p in found))
+        # The example's work copies folder is still inside the company folder: only its own line names it.
+        self.assertFalse(any(str(self.company) in p for p in found if p.startswith("runs_dir")))
 
     def test_a_runs_folder_problem_names_the_exact_line_that_fixes_it(self):
         (self.company / "CLAUDE.md").write_text("# owners' own rules\n")

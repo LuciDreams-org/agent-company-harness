@@ -19,6 +19,13 @@ RESULT_HELP = (
     "summary, outputs (file paths), notes (at most 3 one-line lessons), message (for your lead, optional), "
     "approval_requests (optional list of kind, draft, summary), new_tasks (optional list of agent, title, body)."
 )
+PROJECT_HELP = (
+    "This run starts inside the code project {project}: change the code there, with the project's own "
+    "commands and helpers. Your working folder for the result is the run folder {run_folder}: write "
+    "result.json, your outputs and any drafts there (outputs are paths inside the run folder). Put the "
+    "project folder in the result as repo. Do not change the project's .claude folders or CLAUDE.md files. "
+    "Run `ach` commands from the run folder (cd there first): their paths are inside the run folder."
+)
 CHECKER_HELP = (
     "Review the work against the goal. Write result.json with status done, verdict (pass or reject) and "
     "reasons (a list of short, concrete reasons; required for reject). You may add summary, message and "
@@ -75,17 +82,25 @@ def earlier_reasons(company: Path, task_id: str) -> list[str]:
     return lines[-MAX_EARLIER_LINES:]
 
 
-def approvals_help(kinds: tuple[str, ...]) -> str:
+def kind_of(task: dict) -> str:
+    """The task's kind on one short line: a kind with no table check (an agent with no kinds) cannot add
+    lines to the prompt."""
+    return " ".join(str(task.get("kind") or "").split())[:60] or "(none)"
+
+
+def approvals_help(kinds: tuple[str, ...], service_tools: dict[str, str] | None = None) -> str:
     if not kinds:
         return "No approval kinds are enabled: do not file approval requests."
+    tools = "".join(f" A {kind} draft is one JSON object: the input of the service tool {tool}, which the "
+                    "harness calls once after approval (you never call it)."
+                    for kind, tool in sorted((service_tools or {}).items()) if kind in kinds)
     return (f"You cannot send anything yourself. To ask an owner to send something, write a draft file in your "
             f"working folder, list it in outputs, and list it in approval_requests (a draft that is not in "
             f"outputs is refused). Kinds you may request: {', '.join(kinds)}. "
             "An email draft is a To: line, a Subject: line, a blank line, then the body; a reply in an existing "
             "thread also has an In-Reply-To: line with the message id it answers (and optionally a References: "
-            "line) before the blank line. A post draft is the post "
-            "text. The owner sees the draft itself; your summary is only a label. Finish the parts that need "
-            "no approval.")
+            f"line) before the blank line. A post draft is the post text.{tools} The owner sees the draft "
+            "itself; your summary is only a label. Finish the parts that need no approval.")
 
 
 def _head(company: Path, agent: str, closed: list[dict]) -> list[str]:
@@ -164,7 +179,7 @@ def build_lead(company: Path, agent: str, *, closed: list[dict], task: dict, led
 
     head = "\n\n".join(_head(company, agent, closed)).replace("${COMPANY}", str(company))
     title = " ".join(str(task["title"]).split())[:200]
-    parts = [head, LEAD_MARK, f"Task {task['id']}: {title}", task["body"] or "",
+    parts = [head, LEAD_MARK, f"Task {task['id']}: {title}", f"Kind: {kind_of(task)}", task["body"] or "",
              "Agents you lead, with their kinds: " + "; ".join(f"{a} ({', '.join(kinds.get(a, []))})" for a in led)]
     if first:
         parts.append(LEAD_DELEGATE_HELP)
@@ -186,7 +201,8 @@ def build_lead(company: Path, agent: str, *, closed: list[dict], task: dict, led
 
 def build(company: Path, task: dict, agent: str, *, closed: list[dict], checker: bool = False,
           outputs: list[str] | None = None, approval_kinds: tuple[str, ...] = (),
-          repo: tuple[str, str] = ("", ""), drafts: dict[str, str] | None = None, max_rounds: int = 3) -> str:
+          repo: tuple[str, str] = ("", ""), drafts: dict[str, str] | None = None, max_rounds: int = 3,
+          service_tools: dict[str, str] | None = None, project: tuple[str, str] = ("", "")) -> str:
     parts = _head(company, agent, closed)
     if checker:
         maker_rules = _read(generated_dir(company, task["agent"]) / "rules.md") or "(no rules)"
@@ -197,7 +213,7 @@ def build(company: Path, task: dict, agent: str, *, closed: list[dict], checker:
                   ("Your reasons in the earlier rounds of this task (quoted records, as you wrote them; check "
                    "whether the maker fixed each one):") if earlier else "Earlier rounds of this task: (none)",
                   "\n".join(earlier) if earlier else None,
-                  f"Made by: {task['agent']}, kind: {task['kind'] or '(none)'}",
+                  f"Made by: {task['agent']}, kind: {kind_of(task)}",
                   "Goal:", task["body"] or task["title"],
                   "Rules the maker had to follow:", maker_rules,
                   # Conduct notes grade the maker; they are never in the maker's own prompt (design 9, item 8).
@@ -214,8 +230,11 @@ def build(company: Path, task: dict, agent: str, *, closed: list[dict], checker:
                       "the output files. Do not change the repository."]
         parts.append(CHECKER_HELP)
     else:
-        parts += ["# Task", f"Task {task['id']}: {task['title']}", task["body"] or "",
+        parts += ["# Task", f"Task {task['id']}: {task['title']}", f"Kind: {kind_of(task)}",
+                  task["body"] or "",
                   "# Messages on this task", "\n".join(_messages(company, task["id"])) or "(none)", RESULT_HELP,
-                  approvals_help(approval_kinds)]
+                  approvals_help(approval_kinds, service_tools)]
+        if project[0]:  # a run that starts inside a code project (design section 20): (project, run folder)
+            parts.append(PROJECT_HELP.format(project=project[0], run_folder=project[1]))
     # Generated text holds a placeholder for the company folder; a run sees the real path.
     return ("\n\n".join(p for p in parts if p is not None) + "\n").replace("${COMPANY}", str(company))

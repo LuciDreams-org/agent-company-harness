@@ -158,6 +158,9 @@ checks = ["dev-task", "file-nonempty"]
 default_check = "dev-task"
 needs_review = true
 kinds = [{ name = "site-change", publishes = true }, { name = "script", publishes = true, check = "file-nonempty" }]
+# A task may name one code project in this folder (`ach task add --project shop-site`); the run then starts
+# inside it and may use the project's own commands and helper agents. The harness's limits still win.
+work_copies = "work"
 helpers = [
   { name = "code-explorer", description = "Reads code and answers where things are. Never edits.", tools = ["Read", "Glob", "Grep"], model = "haiku" },
   { name = "tester", description = "Runs the test command and reports failures.", tools = ["Bash", "Read"], model = "haiku" },
@@ -167,7 +170,12 @@ helpers = [
 ]
 
 [approvals]
-enabled = ["email", "post"]
+enabled = ["email", "post", "file-share"]
+
+# An approved file-share request is carried out by the runner's side with one call of this service tool,
+# with the approved draft (a JSON object) as its input. No agent calls it. Made-up service.
+[approvals.service_tools]
+file-share = "mcp__drive__share_file"
 
 [adapters]
 chat = "harness.testing.fakes:FakeChat"

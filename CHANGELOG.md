@@ -4,6 +4,22 @@ One section per version, newest first. `bin/ach-update` prints the "Must do" lin
 installed one, up to the new one. The version in `harness/VERSION` goes up with every pushed change that a
 company must act on.
 
+## 0.8.0 (2026-12-30)
+
+Changed:
+- Runs inside a code project (`docs/DESIGN.md` section 20): an agent row may name `work_copies`, the folder of its copies of code projects, and `ach task add --project <name>` names one copy. That run starts inside the copy, so the project's own `CLAUDE.md`, commands and helper agents load. Off unless the table says so; only a maker may have it.
+- Before each such run the copy is checked, and the run is refused (the task goes to a person with the reason) when a project file could add a tool, a server, a permission or a hook: settings keys outside a short list, helper agents, skills or commands with other front matter keys or with tools the agent lacks, links in `.claude` folders, and `CLAUDE.md` imports from outside the copy. A project helper that passes may be started by the agent.
+- The harness's own agent, block rules and services come in with `--agents`, `--settings` and `--strict-mcp-config`; a real run showed they win over the project's. What Claude Code does not guarantee is listed in the design, with what covers it.
+- The board's tasks table gets one column (`project`), added on first open. `ach company check` names a rules file above a `work_copies` folder.
+- The run prompt names the task's kind (`Kind: <kind>`), the lead's prompt too.
+- Service tools after approval (`docs/DESIGN.md` section 19): `[approvals.service_tools]` may give an approval kind one service tool instead of a program. After approval the harness calls it once, with the approved draft (one JSON object) as its input and the same hash; no agent calls it. A call that sent nothing stays approved; one the service says failed is refused with its words; one with no clear answer is outcome unknown. Never tried again by itself.
+- The example company: the developer has `work_copies = "work"` with a made-up project `work/shop-site`, and a `file-share` kind runs the made-up drive service's `share_file` tool.
+
+Must do:
+- Nothing unless you want either feature. For runs inside a project, read `docs/GO-LIVE.md` section 8 first, then add `work_copies` to the developer's row and run `harness/bin/ach company check`.
+- For a service tool kind, add the kind to `[approvals] enabled` and `[approvals.service_tools]`, check that the service's `mcp` entry starts with the runner's (owners') login, and approve one harmless test request first (`docs/GO-LIVE.md` section 7).
+- Run `harness/bin/ach gen` after the update (the board's new column is added on first open).
+
 ## 0.7.0 (2026-12-30)
 
 Changed:

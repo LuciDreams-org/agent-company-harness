@@ -526,3 +526,62 @@ A lead agent is an agent with `leads = [...]` in its `[[agent]]` row: the agents
 **Model.** A lead has its own `model` in the table like any agent, so a company can put its leads on its strongest model. The model router applies only to the agents its `agents` key lists: a lead left out keeps its own model, while the agents it leads are routed (the example company does this). The router only sets `ANTHROPIC_BASE_URL` for the agents it lists; an `ANTHROPIC_BASE_URL` already in the scheduler's own environment reaches every run, the lead's included, so leave it out of that environment. `ach cost` and part 9 of the daily report show the runs and cost per model.
 
 **Visible.** Every step is a `lead` record (`delegated`, `accepted`, `sent_back`, `answered`, `sent_on`, `reported`; a part's question is `asked`). Part 12 of the daily report lists them, with one count line per lead.
+
+## 19. Service tools after approval
+
+An approval kind may name one service tool in `[approvals.service_tools]` (`docs/COMPANY-TABLE.md`, section 5), instead of a program in `[adapters]`. An approved request of that kind is then carried out by the runner's side with one call of that tool. No agent calls it: the tool must be one of its service's `send_tools`, and send tools are never on an agent's list. The code is `harness/approvals/kinds/service_tool.py`.
+
+1. **The draft is the input.** The draft is one JSON object, read strictly when the request is filed: a key given twice, `NaN`, an infinite number or a letter an owner cannot see is refused. The chat post shows the tool and the input with sorted keys and every non-ASCII letter as an escape, so nothing hidden changes how it reads; the input is sent in the draft's own order, which means the same to the tool.
+2. **The hash approved is the hash run.** At perform time the draft copy is read once, its SHA-256 is compared with the approved one, and those same bytes are parsed and sent. A changed draft is refused and nothing runs.
+3. **Once, never again by itself.** The tool is called once, with the service's own server from the table (a local program or an HTTP address), in the runner's environment. The whole exchange has one time limit (60 seconds); an HTTP redirect is not followed; a local server's whole process group is ended after the call; only a reply with the call's own id that is not a request of the server's counts as the answer.
+
+| # | What happened | The request | The owner then |
+|---|---|---|---|
+| 1 | The tool answered | `performed`, with the tool's words as the outcome | nothing |
+| 2 | The service answered that the call failed (`isError`), or refused the call as a bad request (protocol codes -32600 to -32602) | `refused`, with the service's words | files a new request if it is still wanted |
+| 3 | Nothing was sent (the server did not start or answer, or does not list the tool, or redirected) | stays `approved`, "not sent: ..." | may run `ach approve perform` again |
+| 4 | The call was sent but no clear answer came back (time out, the server ended, any other protocol error) | stays `performing`, "outcome unknown" | looks at the service and settles it with `ach approve resolve` |
+| 5 | The draft changed, or the kind is now blocked | `refused` | nothing ran |
+
+Each row is an `approval` record; a performed one keeps the tool name and the draft hash. An approver agent's approve (section 17), a lead's included, is carried out the same way after its wait, so what a lead approves for its agents runs without a person.
+
+## 20. Runs inside a code project
+
+A company may want its developer to use a project's own setup: its `CLAUDE.md`, its commands and skills, its helper agents (for example a spec flow installed in that project). Claude Code loads these only when a session starts inside the project. So an agent row may name `work_copies`, the folder its copies of code projects live in, and a task may name one copy with `ach task add --project <name>`. That run starts inside the copy. Off unless the table says so; only a maker may have it (not the checker, not a lead agent). The code is `harness/projects/copies.py`.
+
+**Which copy.** The name is one plain folder name. At run start the copy must be a folder right inside `work_copies`, reached with no link; anything else sends the task to a person before a run starts. Every other run, and every task with no project, starts in its own run folder as before.
+
+**The harness's limits win.** The run gets the same tools line, block rules, service list and agent file as any run of that agent, passed so they rank above the project's files:
+
+| # | Limit | How it is kept in a project run |
+|---|---|---|
+| 1 | The agent and its tools line | The run's agent and helpers come in with `--agents`. A real run (probe 4 in `tests/real/probes.py`) showed that this agent wins over a project agent of the same name, with its own tools and prompt. |
+| 2 | The block rules | The run's `settings.json` comes in with `--settings`, above the project's settings. The same real run showed a read of a blocked file in the project denied by the permission settings. More rules block edits of the project's `.claude` folders and `CLAUDE.md` files with the file tools. |
+| 3 | The service list | `--mcp-config` with `--strict-mcp-config`: the project's `.mcp.json` is not read. |
+| 4 | Nothing added by the project | Before each run the copy is checked; one finding refuses the run (the task goes to a person with the reason). See the list below. |
+
+**What the check refuses.** The whole copy is walked (only `.git` is skipped, so `node_modules` is checked too). Names are compared without case, as a file system without case would. In every `.claude` folder (a nested one too) and in every memory file:
+
+1. A settings file (`settings.json`, `settings.local.json`) with any key but `$schema`, `permissions` (with only `deny`, which only takes away), `includeCoAuthoredBy`, `outputStyle` and `language`. So no hooks, no plugins, no servers, no allow rules, no extra folders, no environment, no helper programs.
+2. A helper agent, skill, command or output style whose front matter has any key but a short list (no `hooks`, `mcpServers`, `permissionMode` or `agent`), or is not in the plain form the check reads (an unindented `key: text` line, `- item` lines, indented lines that carry on a value; a quoted key, a flow map, an anchor or a merge key is refused, so no key can hide).
+3. A tool entry the run's agent does not have as written. A rule such as `Bash(npm test:*)` passes only when the run has that rule or a bare `Bash`; a bare entry when the run has only rules is wider and is refused. A tool that starts agents is refused.
+4. A helper agent with no tools line (it would get every tool of the run), with a name that is not a plain lower-case name, or named like the run's agent, one of its helpers, a company agent or a built-in agent of Claude Code.
+5. A link that leads outside the copy (Claude Code would follow it), any link inside a `.claude` folder, or a file there that is not a plain file. A memory file (`CLAUDE.md`, `CLAUDE.local.md`, `.claude/CLAUDE.md`, `.claude/rules/*.md`) that is a link or imports (`@path`) a file from outside the copy: imports are read without the Read rules.
+
+One run at a time uses one copy, from its check to its end (a lock in the company's `state/`); a second run of the same copy waits.
+
+A project helper agent that passes is added to the run's `Agent(...)` entry, so the agent may start it; its tools are a part of the agent's own. The project's commands and skills are seen as they are (to use a skill the agent needs the `Skill` tool on its line).
+
+**The result.** The prompt names the copy and the run folder. The agent writes `result.json`, its outputs and its drafts in the run folder, and names the copy as `repo`. The runner reads them as for any run; the checker reviews the change in the repository as before.
+
+**What Claude Code does not guarantee here, and what covers it.** These are the gaps in words; the login wall (`docs/GO-LIVE.md` section 5) covers each of them, as it does for every run.
+
+| # | Gap | What covers it |
+|---|---|---|
+| 1 | Claude Code has no switch that loads a project's `CLAUDE.md`, commands and helpers but not its settings files. The project's settings are loaded; the check before the run is what keeps them harmless. | A change to those files made during a run (with Bash) is checked before the next run, not during this one. Whether Claude Code re-reads a settings file changed mid-run is not promised. The login wall limits what such a change could reach. |
+| 2 | Block rules bind the file tools, not Bash, in every run. In a project run Bash starts inside the project. | The login wall: the scheduler's login reaches only what it must. |
+| 3 | The text of `CLAUDE.md` and of the project's commands is read as instructions. The check looks at links and imports, not at the words. | The checker reviews the change; approvals still hold every send. Keep the project's own files under review like code. |
+| 4 | The scheduler's own user-level settings, agents and memory load as in every run. Claude Code keeps its own memory per folder, so a project run may see notes from an earlier run in the same copy. | The go-live guide's login rule: the scheduler's login has no settings, agents or memory of its own. |
+| 5 | The project's own code (its tests, git hooks, package scripts) runs with the run's Bash and the run's environment, `runner.pass_env` names included. | Keep secrets out of `pass_env` for a project run; the agent login of the go-live guide. |
+| 6 | The check cannot see a bind mount or a hard link to a file outside the copy, and it accepts a `work_copies` folder that is itself a link (an owner's choice). The folders above the copy are checked for rules files only by `ach company check`, not for their own `.claude` folders. | Keep the copies folder plain and with nothing above it; the login wall. |
+| 7 | A person editing the copy while a run is going is not stopped by the lock. | Leave the copies to the runs; work in your own clone. |

@@ -9,6 +9,7 @@ from harness.board import reach, running
 from harness.board import tasks as board
 from harness.company.check import JOB_FAILURE_KIND
 from harness.company.table import NAME_RE, Company
+from harness.projects import copies
 from harness.scores import brief as scores_brief
 
 HANDOFF_CHECK = "handoff-done"
@@ -51,16 +52,22 @@ def check_task_fields(company: Company, agent_name: str, kind: str, check: str) 
 
 def add(conn, company: Company, *, who: str, agent: str, title: str, source: str, body: str = "", kind: str = "",
         priority: int = 2, due: str | None = None, check: str = "", review: bool | None = None,
-        job_name: str | None = None, parent_id: str | None = None) -> dict:
-    """Anyone with a known identity may add a task for any agent (a lead included, design 6.7)."""
+        job_name: str | None = None, parent_id: str | None = None, project: str = "") -> dict:
+    """Anyone with a known identity may add a task for any agent (a lead included, design 6.7). `project`
+    names one work copy of an agent with `work_copies` (design section 20); it is checked again at run start."""
     reach.check_identity(company, who)
     check_task_fields(company, agent, kind, check)
+    if project:
+        try:
+            copies.check_name(company, agent, project)
+        except copies.ProjectError as exc:
+            raise board.TaskError(str(exc)) from exc
     if agent.startswith("project:"):
         check = HANDOFF_CHECK
     return board.add(conn, company.root, title=title, agent=agent, source=source, created_by=who, body=body,
                      kind=kind, priority=priority, due=due, check_name=check,
                      needs_review=needs_review_for(company, agent, kind, review), job_name=job_name,
-                     parent_id=parent_id)
+                     parent_id=parent_id, project=project)
 
 
 def message(conn, company: Company, task_id: str, *, who: str, text: str) -> dict:

@@ -25,7 +25,8 @@ def cmd_add(args: argparse.Namespace) -> int:
     try:
         task = actions.add(conn, company, who=actions.default_who(company, args.as_), agent=args.agent,
                            title=args.title, source=args.source, body=args.body, kind=args.kind,
-                           priority=args.priority, due=args.due, check=args.check, review=_review_choice(args))
+                           priority=args.priority, due=args.due, check=args.check, review=_review_choice(args),
+                           project=args.project)
     finally:
         conn.close()
     print(task["id"])
@@ -153,6 +154,7 @@ def register(subparsers: argparse._SubParsersAction) -> None:
     add.add_argument("--priority", type=int, default=2, choices=(1, 2, 3))
     add.add_argument("--due", default=None)
     add.add_argument("--source", default="command", choices=board.SOURCES)
+    add.add_argument("--project", default="", help="the work copy the run starts in (agents with work_copies)")
     _as(add)
     add.set_defaults(func=cmd_add)
 

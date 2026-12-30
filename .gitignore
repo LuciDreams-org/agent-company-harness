@@ -21,3 +21,6 @@ docs/BUILD-STATUS.md
 docs/QUESTIONS.md
 .mcp.json
 PROJECT_STACK.md
+# The example company's made-up code project keeps its own Claude Code files (design section 20)
+!examples/harbor-bikes/work/shop-site/.claude/
+!examples/harbor-bikes/work/shop-site/CLAUDE.md
