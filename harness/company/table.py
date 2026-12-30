@@ -69,6 +69,7 @@ class Agent:
     needs_review: bool
     kinds: tuple[Kind, ...]
     helpers: tuple[Helper, ...] = ()
+    blocked_paths: tuple[str, ...] = ()  # more paths this agent may not open with Read or Edit
 
     def kind(self, name: str) -> Kind | None:
         return next((k for k in self.kinds if k.name == name), None)
@@ -110,6 +111,7 @@ class Company:
     desktop_width: int
     phone_width: int
     pass_env: tuple[str, ...] = ()  # extra environment names a run may see (for example a model login)
+    blocked_paths: tuple[str, ...] = ()  # more paths no agent may open with Read or Edit
     raw: dict = field(repr=False, default_factory=dict)
 
     @property
@@ -188,6 +190,28 @@ def _tools(data: dict, key: str, where: str) -> tuple[str, ...]:
     return tools
 
 
+def blocked_path_ok(value: str) -> bool:
+    """A path for the Read and Edit block list: absolute (`/srv/keys/**`) or relative to the company folder
+    (`secrets/**`). Only `*`, `**` and `?` are glob signs. `~`, round, square and curly brackets, `!` or `#`
+    at the start, a backslash, a placeholder, spaces at either end, a trailing `/` and empty, `.` or `..`
+    parts are not allowed: the path is written into a rule as is, in the one absolute form a real run
+    proved, and the company check reads it with the same three glob signs Claude Code gives it."""
+    rest = value.removeprefix("/")
+    return (plain_path(rest) and not any(c in value for c in "()[]{}$~") and not value.startswith(("!", "#"))
+            and value == value.strip() and rest.strip("/*?") != "")
+
+
+def _blocked_paths(data: dict, where: str) -> tuple[str, ...]:
+    paths = _strs(data, "blocked_paths", where)
+    bad = [p for p in paths if not blocked_path_ok(p)]
+    if bad:
+        raise CompanyError(f"{where}: blocked_paths has a path that cannot be a block rule: {bad[0]!r} (use an "
+                           "absolute path or a path relative to the company folder; only *, ** and ? as glob "
+                           "signs; no ~, brackets, $, ! or # at the start, spaces at the ends, trailing /, "
+                           "empty, . or .. parts, and not the whole drive)")
+    return tuple(dict.fromkeys(paths))
+
+
 def _inside(root: Path, relative: str, where: str) -> Path:
     path = (root / relative).resolve()
     if not path.is_relative_to(root.resolve()):
@@ -245,7 +269,7 @@ def _agent(data: dict) -> Agent:
         name=name, lead=_str(data, "lead", where), description=_str(data, "description", where),
         model=_str(data, "model", where), tools=_tools(data, "tools", where), services=tuple(services),
         checks=checks, default_check=default_check, needs_review=needs_review, kinds=tuple(kinds),
-        helpers=tuple(helpers),
+        helpers=tuple(helpers), blocked_paths=_blocked_paths(data, where),
     )
 
 
@@ -358,6 +382,7 @@ def load(root: Path) -> Company:
         desktop_width=_int(site.get("desktop_width", 1280), "[site_check] desktop_width"),
         phone_width=_int(site.get("phone_width", 390), "[site_check] phone_width"),
         pass_env=pass_env,
+        blocked_paths=_blocked_paths(info, "[company]"),
         raw=raw,
     )
     return company

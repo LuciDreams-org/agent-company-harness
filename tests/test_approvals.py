@@ -659,6 +659,111 @@ class Sender:
 SHADOW = 'raise SystemExit("a company file replaced a module of the same name")\n'
 
 
+STATUS_SENDER = '''import ast
+from pathlib import Path
+
+
+class Sender:
+    """Returns what the test asks for, from a file next to it. Sends nothing."""
+    def send(self, company_root, approval_id, to, subject, body):
+        return ast.literal_eval((Path(__file__).parent / "answer.txt").read_text())
+'''
+
+
+class TestSenderStatus(ApprovalTest):
+    """Decision 28: the approval reply and record carry what the sender said; "not sent" is never "sent"."""
+
+    def with_sender(self, answer):
+        (self.company / "adapters").mkdir(exist_ok=True)
+        (self.company / "adapters" / "dryrun.py").write_text(STATUS_SENDER)
+        (self.company / "adapters" / "answer.txt").write_text(answer)
+        table = self.company / "company.toml"
+        table.write_text(table.read_text().replace('sender = "harness.testing.fakes:OutboxSender"',
+                                                   'sender = "adapters.dryrun:Sender"'))
+        self.ach("gen")
+        self.file_one()
+        [approval] = self.approvals()
+        return approval["id"]
+
+    def answer(self, approval_id):
+        return self.ach("chat", "route", "--from", "maya", "--text", f"approve {approval_id}", check=False)
+
+    def records_of(self, approval_id):
+        return [r["what"] for r in read(self.company, kind="approval")
+                if (r.get("detail") or {}).get("approval_id") == approval_id]
+
+    def test_a_sender_that_wrote_to_a_file_is_never_shown_as_sent(self):
+        approval_id = self.with_sender('{"sent": False, "status": "not sent, written to a file"}')
+        proc = self.answer(approval_id)
+        reply = proc.stdout + proc.stderr
+        self.assertIn("nothing was sent", reply)
+        self.assertIn("not sent, written to a file", reply)
+        self.assertNotIn("performed", reply)
+        self.assertNotIn("email sent", reply)
+        [approval] = self.approvals()
+        self.assertEqual((approval["state"], approval["outcome"]), ("approved", ""))
+        self.assertIn("not sent, written to a file", approval["refusal"])
+        self.assertTrue(any("not sent, written to a file" in w for w in self.records_of(approval_id)))
+        self.assertFalse(any(w.startswith("performed") for w in self.records_of(approval_id)))
+        shown = self.ach("approve", "list").stdout
+        self.assertIn("not sent, written to a file", shown)
+
+    def test_a_status_of_a_sent_mail_is_in_the_reply_and_the_record(self):
+        approval_id = self.with_sender('{"sent": True, "status": "queued as m-42"}')
+        reply = self.answer(approval_id).stdout
+        self.assertIn(f"Request {approval_id} performed: email sent to rider@example.com: queued as m-42.", reply)
+        [approval] = self.approvals()
+        self.assertEqual(approval["state"], "performed")
+        self.assertEqual(approval["outcome"], "email sent to rider@example.com: queued as m-42")
+        self.assertIn("performed: email sent to rider@example.com: queued as m-42", self.records_of(approval_id))
+
+    def test_nothing_returned_keeps_the_old_meaning(self):
+        for answer in ("None", "'m-1'", "{'id': 'm-1', 'queued': True}"):  # an API answer is not a status
+            with self.subTest(answer=answer):
+                self.fresh()
+                approval_id = self.with_sender(answer)
+                reply = self.answer(approval_id).stdout
+                self.assertIn(f"Request {approval_id} performed: email sent to rider@example.com.", reply)
+                self.assertEqual(self.approvals()[0]["state"], "performed")
+
+    def test_a_status_that_cannot_be_read_leaves_the_outcome_unknown(self):
+        for answer in ('{"sent": "no", "status": "x"}', '{"sent": False}', '{"sent": True, "status": ""}',
+                       '{"sent": False, "status": "a\\nb"}', '{"sent": False, "status": "x", "id": 1}'):
+            with self.subTest(answer=answer):
+                self.fresh()
+                approval_id = self.with_sender(answer)
+                self.answer(approval_id)
+                [approval] = self.approvals()
+                self.assertEqual(approval["state"], "performing")  # it ran: an owner checks and resolves
+                self.assertTrue(any("outcome unknown" in w for w in self.records_of(approval_id)))
+
+    def fresh(self):
+        from tests.support import copy_example
+
+        self.company = copy_example()
+
+    def test_a_poster_status_and_a_plain_post_id(self):
+        from harness.approvals.kinds import post
+
+        class Poster:
+            def __init__(self, value):
+                self.value = value
+
+            def post(self, company_root, approval_id, text):
+                return self.value
+
+        company = load(self.company)
+        for value, line in (("p-7", "posted as p-7"), ({"sent": True, "status": "live at /p/7"}, "posted: live at /p/7"),
+                            ({"id": 7}, "posted as {'id': 7}")):
+            with self.subTest(value=value), mock.patch.object(post, "load_adapter", return_value=Poster(value)):
+                self.assertEqual(post.perform(company, {"id": "a-1"}, "hello"), line)
+        with mock.patch.object(post, "load_adapter", return_value=Poster({"sent": False, "status": "dry run"})):
+            from harness.approvals.requests import NotSent
+
+            with self.assertRaisesRegex(NotSent, "dry run"):
+                post.perform(company, {"id": "a-1"}, "hello")
+
+
 class TestCompanyAdapters(ApprovalTest):
     """Decision 24: `adapters.<name>` in [adapters] is the company's own file adapters/<name>.py."""
 

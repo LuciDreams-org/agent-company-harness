@@ -390,7 +390,7 @@ def _run(conn, company: Company, task: dict, checker: bool) -> RunOutcome:
         work = json.loads(path.read_text(encoding="utf-8"))
         text = prompts.build(company.root, task, agent, closed=board.last_closed(conn, agent), checker=True,
                              outputs=work.get("outputs", []), repo=(work.get("repo", ""), work.get("tree", "")),
-                             drafts=work.get("drafts", {}))
+                             drafts=work.get("drafts", {}), max_rounds=review.MAX_REVIEW_ROUNDS)
     else:
         kinds = tuple(k for k in company.approvals_enabled if not tiers.why_not_requestable(company, k))
         text = prompts.build(company.root, task, agent, closed=board.last_closed(conn, agent), approval_kinds=kinds)

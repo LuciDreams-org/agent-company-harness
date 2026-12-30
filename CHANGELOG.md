@@ -4,6 +4,19 @@ One section per version, newest first. `bin/ach-update` prints the "Must do" lin
 installed one, up to the new one. The version in `harness/VERSION` goes up with every pushed change that a
 company must act on.
 
+## 0.4.0 (2026-12-30)
+
+Changed:
+- `blocked_paths`, under `[company]` for all agents and under `[[agent]]` for one, adds Read and Edit deny entries for more paths, inside or outside the company folder. `ach company check` and `ach gen` refuse a path that would block a run's own folder, rules, skills or facts. The shell is still not covered.
+- A sender or poster may return `{"sent": True or False, "status": "one short line"}`. The approval reply, `ach approve list` and the request's record carry the status; `"sent": False` is never shown as sent (the request stays approved). Returning anything else keeps the old meaning.
+- The board gets an `outcome` column on approval requests (added on the first open, nothing to run).
+- The checker's prompt names the review round and quotes its reasons of the earlier rounds of the task.
+
+Must do:
+- After you add `blocked_paths`, run `harness/bin/ach company check` and `harness/bin/ach gen` (no run starts while the generated files differ from the table).
+- If your sender has a mode that only writes mail to a file (or your poster one that publishes nothing), make it return `{"sent": False, "status": "<what it did>"}` in that mode; otherwise the owner reads "email sent".
+- If you kept agents away from more paths by hand-editing generated settings, move those paths to `blocked_paths` in `company.toml`.
+
 ## 0.3.0 (2026-12-30)
 
 Changed:

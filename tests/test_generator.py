@@ -250,6 +250,54 @@ class TestBlockRules(GeneratorTest):
         self.assertNotIn("Read(/${COMPANY}/facts/returns.md)", self.file("support-inbox/settings.json"))
         self.assertNotIn("facts/shop-hours.md)", self.file("finance/settings.json").replace("Edit(", ""))
 
+    def test_extra_blocked_paths_for_all_agents_and_for_one(self):
+        """Decision 26: the table's blocked_paths become Read and Edit deny entries; outside paths too."""
+        self.edit_toml('runs_dir = "runs"', 'runs_dir = "runs"\nblocked_paths = ["/srv/shop-keys/**", "private/**", '
+                                            '"/srv/**/id_rsa"]')
+        self.edit_toml('name = "finance"\nlead = "finance"\n', 'name = "finance"\nlead = "finance"\n'
+                                                               'blocked_paths = ["/srv/bank-exports/**"]\n')
+        files = build.build(load(self.company))
+        finance = json.loads(files["generated/agents/finance/settings.json"])["permissions"]["deny"]
+        social = json.loads(files["generated/agents/social/settings.json"])["permissions"]["deny"]
+        for deny in (finance, social):
+            for tool in ("Read", "Edit"):
+                self.assertIn(f"{tool}(//srv/shop-keys/**)", deny)  # `//` is Claude Code's absolute form
+                self.assertIn(f"{tool}(/${{COMPANY}}/private/**)", deny)
+        self.assertIn("Read(//srv/bank-exports/**)", finance)
+        self.assertIn("Edit(//srv/bank-exports/**)", finance)
+        self.assertNotIn("Read(//srv/bank-exports/**)", social)
+        self.assertEqual(self.ach("company", "check", "--skip-runs-dir", check=False).returncode, 0)
+
+    def test_a_blocked_path_a_run_needs_is_refused_by_the_check_and_the_generator(self):
+        for path, words in (("{outside}/**", "would block"), ("runs/**", "its run folder"),
+                            ("runs/r-0*/**", "its run folder"), ("runs", "its run folder"),
+                            ("**/.env", "its run folder"),  # a run may write a file of that name
+                            ("generated/**", "its rules"), ("generated/agents/**/finance.md", "its rules"),
+                            ("skills/monthly-report/**", "its skill"), ("skills/monthly-report/NOTES.md", "its skill"),
+                            ("generated/agents/finance.md", "its rules"), ("generated/agents/fin?nce/*", "its rules")):
+            with self.subTest(path=path):
+                self.fresh_company()
+                (self.company / "skills" / "monthly-report" / "NOTES.md").write_text("notes\n")
+                path = path.format(outside=self.company.parent.as_posix())  # a folder above the company
+                self.edit_toml('name = "finance"\nlead = "finance"\n', 'name = "finance"\nlead = "finance"\n'
+                                                                       f'blocked_paths = ["{path}"]\n')
+                check = self.ach("company", "check", "--skip-runs-dir", check=False)
+                self.assertNotEqual(check.returncode, 0)
+                self.assertIn(f"agent finance: blocked path {path}", check.stdout + check.stderr)
+                self.assertIn(words, check.stdout + check.stderr)
+                with self.assertRaisesRegex(CompanyError, words):
+                    build.build(load(self.company))
+
+    def test_a_blocked_path_that_is_not_a_plain_rule_is_refused(self):
+        for path in ("../keys/**", "/srv/../keys", "/**", "/", "~/.ssh/**", "keys(1)/x", "$HOME/keys", "a//b",
+                     "./keys", "/srv/[ab]/x", "keys/[a-z]*", "/srv/{a,b}/x", "!keys", "#keys", " keys", "keys ",
+                     "keys/", "*", "/*"):
+            with self.subTest(path=path):
+                self.fresh_company()
+                self.edit_toml('runs_dir = "runs"', f'runs_dir = "runs"\nblocked_paths = ["{path}"]')
+                with self.assertRaisesRegex(CompanyError, "cannot be a block rule"):
+                    load(self.company)
+
     def test_no_absolute_paths_in_generated_files(self):
         for path, text in self.files.items():
             self.assertNotIn(str(self.company), text, path)

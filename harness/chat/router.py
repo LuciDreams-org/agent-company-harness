@@ -72,6 +72,8 @@ def _answer(company: Company, who: str, approve: bool, approval_id: str) -> Repl
     if approve and done["state"] == "approved":  # the program proved nothing left; the approval stands
         return Reply(False, f"Approved {approval_id}, but nothing was sent ({done['refusal']}). It stays approved: "
                             f"an owner runs `ach approve perform {approval_id}` to try again.")
+    if done["state"] == "performed" and done.get("outcome"):  # what the program said it did, word for word
+        return Reply(True, f"Request {approval_id} performed: {done['outcome'].rstrip('.')}.")
     return Reply(True, f"Request {approval_id} {done['state']}.")
 
 

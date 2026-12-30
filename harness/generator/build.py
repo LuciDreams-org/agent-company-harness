@@ -17,6 +17,7 @@ section 6, rule 17).
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
 from harness.company.homes import Homes, Skill, layers_for, load_homes
@@ -150,6 +151,77 @@ def facts_file(company: Company, homes: Homes, agent: Agent) -> str:
     return "\n".join(lines) + "\n"
 
 
+def extra_blocked(company: Company, agent: Agent) -> list[str]:
+    """The company table's `blocked_paths`: those for all agents, then the agent's own."""
+    return list(dict.fromkeys((*company.blocked_paths, *agent.blocked_paths)))
+
+
+def block_rule(path: str) -> str:
+    """The rule path: `//abs` for an absolute path (the form `/${COMPANY}/...` takes once filled in), and a
+    relative path under the company folder."""
+    return f"/{path}" if path.startswith("/") else f"/{PLACEHOLDER}/{path}"
+
+
+def _absolute(company: Company, path: str) -> str:
+    return path if path.startswith("/") else f"{company.root.as_posix()}/{path}"
+
+
+def _segment(pattern: str, name: str) -> bool:
+    """One path part against one pattern part: `*` is any run of signs and `?` one sign, never a `/`."""
+    regex = "".join("[^/]*" if c == "*" else "[^/]" if c == "?" else re.escape(c) for c in pattern)
+    return re.fullmatch(regex, name) is not None
+
+
+def _blocks(pattern: list[str], target: list[str], folder: bool) -> bool:
+    """True when the pattern matches the target, a folder above it (a blocked folder blocks all inside),
+    or, for a folder target, anything inside it. A whole `**` part matches zero or more parts, as in
+    gitignore patterns, which Claude Code's rules follow."""
+    if not pattern:
+        return True  # the target itself or a folder above it
+    if pattern[0] == "**":
+        return any(_blocks(pattern[1:], target[i:], folder) for i in range(len(target) + 1))
+    if not target:
+        return folder  # the pattern goes on inside the target: only a folder has an inside
+    return _segment(pattern[0], target[0]) and _blocks(pattern[1:], target[1:], folder)
+
+
+def _needed(company: Company, homes: Homes, agent: Agent) -> list[tuple[str, Path, bool]]:
+    """What a run of the agent must be able to open: (what, absolute path, is a folder). Run folder names
+    are not known ahead, so the whole runs folder counts. Skill folders count with every file now in them."""
+    root = company.root
+    gen = root / GENERATED / "agents"
+    found = [("its run folder", company.runs_dir, True), ("its rules", gen / f"{agent.name}.md", False)]
+    found += [("its rules", gen / agent.name / f, False) for f in ("rules.md", "facts-index.md", "settings.json",
+                                                                    "mcp.json")]
+    found += [("its helpers", gen / agent.name / "helpers" / f"{h.name}.md", False) for h in agent.helpers]
+    skills_rel = company.skills_dir.relative_to(root).as_posix()
+    for skill in _skills_of(company, homes, agent):
+        found.append(("its skill", root / skill.path, False))
+        folder = root / Path(skill.path).parent
+        if Path(skill.path).parent.as_posix() != skills_rel and folder.is_dir():
+            found += [("its skill", f, False) for f in sorted(folder.rglob("*")) if f.is_file()]
+    homes_of_agent = {home for home, _ in layers_for(company, agent.name)}
+    found += [("its facts", root / f.note, False) for f in homes.facts if f.note and f.home in homes_of_agent]
+    return found
+
+
+def blocked_path_problems(company: Company, homes: Homes) -> list[str]:
+    """A table path that would block what a run needs: anything in its runs folder, its own rules, helpers,
+    skills and facts. Paths are compared as written: links are not followed."""
+    problems = []
+    for name in sorted(company.agents):
+        agent = company.agents[name]
+        needed = _needed(company, homes, agent)
+        for path in extra_blocked(company, agent):
+            pattern = _absolute(company, path).split("/")
+            for what, target, folder in needed:
+                if _blocks(pattern, target.as_posix().split("/"), folder):
+                    problems.append(f"agent {name}: blocked path {path} would block {what} ({target.as_posix()}), "
+                                    "which its runs need; remove it or make it narrower")
+                    break
+    return problems
+
+
 def settings_file(company: Company, homes: Homes, agent: Agent) -> str:
     """Block rules. Only `Read(...)` and `Edit(...)` deny entries work in Claude Code (design section 5)."""
     allowed = {s.path for s in _skills_of(company, homes, agent)}
@@ -180,6 +252,9 @@ def settings_file(company: Company, homes: Homes, agent: Agent) -> str:
     for path in blocked:
         deny += [f"Read(/{PLACEHOLDER}/{path})", f"Edit(/{PLACEHOLDER}/{path})"]
     deny += [f"Edit(/{PLACEHOLDER}/{path})" for path in no_edit]
+    for path in extra_blocked(company, agent):  # the table's own paths, which may lie outside the company
+        rule = block_rule(path)
+        deny += [f"Read({rule})", f"Edit({rule})"]
     if agent.name != CHECKER:
         # Checker run folders hold the maker's conduct notes (in the prompt, maybe in the transcript).
         deny += [f"Read(/{RUNS_PLACEHOLDER}/{CHECKER_RUN_PREFIX}*/**)", f"Edit(/{RUNS_PLACEHOLDER}/{CHECKER_RUN_PREFIX}*/**)"]
@@ -203,6 +278,9 @@ def helper_file(helper) -> str:
 def build(company: Company) -> dict[str, str]:
     """Every generated file, as {path relative to the company folder: text}."""
     homes = load_homes(company)
+    blocks = blocked_path_problems(company, homes)
+    if blocks:  # no file is written that would lock a run out of what it needs
+        raise CompanyError("; ".join(blocks))
     files: dict[str, str] = {}
     for name in sorted(company.agents):
         agent = company.agents[name]

@@ -40,6 +40,31 @@ class TestPromptOrder(CompanyTest):
         self.assertIn("RULE-MARKER", text.split("Rules the maker had to follow:")[1])  # the maker's rules
         self.assertNotIn("Messages on this task", text)
 
+    def test_earlier_reasons_start_again_after_a_reopen_and_are_cut_to_length(self):
+        """Decision 27: a person's reopen sets the round to 0, so older rounds are not listed."""
+        from harness import records
+
+        task_id = "t-0000000002"
+
+        def rejected(run_id, number, reason):
+            records.write(self.company, "verdict", who="checker", what=f"reject: {reason}", task_id=task_id,
+                          run_id=run_id, ended="reject", detail={"round": number})
+            records.write(self.company, "message", who="checker", what=f"rejected: {reason}", task_id=task_id,
+                          run_id=run_id)
+
+        rejected("r-1", 1, "OLD-REASON")
+        records.write(self.company, "task", who="owner:maya", what="state open: reopened by owner:maya",
+                      task_id=task_id, ended="open")
+        records.write(self.company, "message", who="support-inbox", what="rejected: FORGED", task_id=task_id,
+                      run_id="r-2")
+        rejected("r-2", 1, "x" * 900)
+        lines = prompt.earlier_reasons(self.company, task_id)
+        self.assertEqual(len(lines), 1)
+        self.assertNotIn("OLD-REASON", lines[0])
+        self.assertNotIn("FORGED", lines[0])
+        self.assertTrue(lines[0].startswith('- round 1: "xxx'))
+        self.assertLess(len(lines[0]), prompt.MAX_EARLIER_CHARS + 20)
+
 
 if __name__ == "__main__":
     unittest.main()

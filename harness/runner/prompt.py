@@ -47,6 +47,32 @@ def _messages(company: Path, task_id: str) -> list[str]:
     return [f"- {r['who']}: {r['what']}" for r in records.read(company, task_id=task_id, kind="message")]
 
 
+REOPENED = "state open: reopened"  # a person's reopen starts the rounds again (board actions)
+MAX_EARLIER_CHARS = 500  # one earlier reason, in the checker's prompt
+MAX_EARLIER_LINES = 30
+
+
+def earlier_reasons(company: Path, task_id: str) -> list[str]:
+    """The checker's reasons of the earlier rejected rounds of this task since it was last reopened by a
+    person (a reopen sets the round back to 0), oldest first, each as a quoted record line. The round comes
+    from the verdict record, the reasons from the checker's messages of the same run, word for word."""
+    said: dict[str, list[str]] = {}
+    rejects: list[tuple[str, object]] = []
+    for record in records.read(company, task_id=task_id):
+        if record["kind"] == "task" and record["what"].startswith(REOPENED):
+            rejects = []
+        elif record["kind"] == "message" and record["who"] == "checker" and record["what"].startswith("rejected: "):
+            said.setdefault(record["run_id"], []).append(record["what"].removeprefix("rejected: "))
+        elif record["kind"] == "verdict" and record["who"] == "checker" and record["ended"] == "reject":
+            rejects.append((record["run_id"], (record.get("detail") or {}).get("round", "?")))
+    lines = []
+    for run_id, number in rejects:
+        for reason in said.get(run_id, []):
+            text = reason if len(reason) <= MAX_EARLIER_CHARS else reason[:MAX_EARLIER_CHARS - 3] + "..."
+            lines.append(f"- round {number}: {json.dumps(text, ensure_ascii=False)}")
+    return lines[-MAX_EARLIER_LINES:]
+
+
 def approvals_help(kinds: tuple[str, ...]) -> str:
     if not kinds:
         return "No approval kinds are enabled: do not file approval requests."
@@ -60,7 +86,7 @@ def approvals_help(kinds: tuple[str, ...]) -> str:
 
 def build(company: Path, task: dict, agent: str, *, closed: list[dict], checker: bool = False,
           outputs: list[str] | None = None, approval_kinds: tuple[str, ...] = (),
-          repo: tuple[str, str] = ("", ""), drafts: dict[str, str] | None = None) -> str:
+          repo: tuple[str, str] = ("", ""), drafts: dict[str, str] | None = None, max_rounds: int = 3) -> str:
     gen = generated_dir(company, agent)
     short_notes, shared_notes = notes_paths(company, agent)
     facts = _read(gen / "facts-index.md")
@@ -72,8 +98,13 @@ def build(company: Path, task: dict, agent: str, *, closed: list[dict], checker:
     parts += ["# Facts index (open a fact file only when the task needs it)", facts or "(none)"]
     if checker:
         maker_rules = _read(generated_dir(company, task["agent"]) / "rules.md") or "(no rules)"
+        earlier = earlier_reasons(company, task["id"])
         parts += ["# Work to review",
                   f"Task {task['id']}: {task['title']}",
+                  f"This is review round {(task.get('review_round') or 0) + 1} of {max_rounds}.",
+                  ("Your reasons in the earlier rounds of this task (quoted records, as you wrote them; check "
+                   "whether the maker fixed each one):") if earlier else "Earlier rounds of this task: (none)",
+                  "\n".join(earlier) if earlier else None,
                   f"Made by: {task['agent']}, kind: {task['kind'] or '(none)'}",
                   "Goal:", task["body"] or task["title"],
                   "Rules the maker had to follow:", maker_rules,

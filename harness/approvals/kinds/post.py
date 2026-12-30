@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from harness.approvals.kinds import reported
 from harness.company.table import Company
 from harness.proofs import load_adapter
 
@@ -25,5 +26,7 @@ def perform(company: Company, approval: dict, draft: str) -> str:
     spec = company.adapters.get("poster")
     if not spec:
         raise ValueError("no poster adapter in [adapters]")
-    post_id = load_adapter(spec, company.root).post(company.root, approval["id"], draft.strip())
-    return f"posted as {post_id}"
+    result = load_adapter(spec, company.root).post(company.root, approval["id"], draft.strip())
+    # A plain return value is the post id, as before; a status saying "not sent" is never shown as posted.
+    is_status = isinstance(result, dict) and bool({"sent", "status"} & set(result))
+    return reported(result, "posted" if is_status else f"posted as {result}")

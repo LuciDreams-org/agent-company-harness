@@ -476,11 +476,12 @@ def perform(conn, company: Company, approval_id: str, *, who: str) -> dict:
         if isinstance(exc, Exception):
             return get(conn, approval_id)
         raise
-    conn.execute("UPDATE approvals SET state = 'performed', refusal = '', performed_at = ? WHERE id = ? "
+    done = " ".join(str(done).split())[:300] or "performed (the program said nothing)"
+    conn.execute("UPDATE approvals SET state = 'performed', refusal = '', outcome = ?, performed_at = ? WHERE id = ? "
                  "AND state = 'performing'",
-                 (_now(), approval_id))
+                 (done, _now(), approval_id))
     records.write(company.root, "approval", who="runner", what=f"performed: {done}", task_id=approval["task_id"],
-                  ended="performed", detail={"approval_id": approval_id})
+                  ended="performed", detail={"approval_id": approval_id, "outcome": done})
     return get(conn, approval_id)
 
 

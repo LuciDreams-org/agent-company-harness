@@ -72,6 +72,33 @@ class TestCheckerLoop(CompanyTest):
         self.assertIn("rejected: guide.md line 1 has a phone number", seen_by_maker)
         self.assertEqual(self.until_settled(task_id)["state"], "done")
 
+    def test_the_checker_sees_the_round_and_its_earlier_reasons(self):
+        """Decision 27: round N of 3, and the reasons of the earlier rounds as quoted records, word for word."""
+        conduct = self.company / "memory" / "conduct" / "content-writer.md"
+        conduct.parent.mkdir(parents=True, exist_ok=True)
+        conduct.write_text("CONDUCT-MARKER: skipped the checklist once.\n")
+        steps = [done_step(files={"out.md": f"draft {n}\n"}) for n in range(3)]
+        first, second = 'the intro says "free"; it is not', "line 4 still has a phone number"
+        self.plan({"news7": steps, "checker:news7": [reject(first), reject(second), PASS]})
+        task_id = self.add("news7")
+        self.assertEqual(self.until_settled(task_id)["state"], "done")
+        runs = self.company / "runs"
+        seen = sorted((p.stat().st_mtime_ns, p.read_text()) for p in runs.glob("checker-*/prompt-seen.md"))
+        prompts = [text for _, text in seen]
+        self.assertEqual(len(prompts), 3)
+        self.assertIn("This is review round 1 of 3.", prompts[0])
+        self.assertIn("Earlier rounds of this task: (none)", prompts[0])
+        self.assertIn("This is review round 2 of 3.", prompts[1])
+        self.assertIn('- round 1: "the intro says \\"free\\"; it is not"', prompts[1])
+        self.assertNotIn(second, prompts[1])
+        self.assertIn("This is review round 3 of 3.", prompts[2])
+        self.assertIn(f'- round 2: "{second}"', prompts[2])
+        self.assertLess(prompts[2].index("round 1:"), prompts[2].index("round 2:"))
+        self.assertIn("CONDUCT-MARKER", prompts[0])
+        for path in runs.glob("*/prompt-seen.md"):  # conduct notes reach the checker only, as before
+            if not path.parent.name.startswith("checker-"):
+                self.assertNotIn("CONDUCT-MARKER", path.read_text())
+
     def test_third_reject_goes_to_a_person(self):
         steps = [done_step(files={"out.md": f"draft {n}\n"}) for n in range(4)]
         self.plan({"news4": steps, "checker:news4": [reject()]})

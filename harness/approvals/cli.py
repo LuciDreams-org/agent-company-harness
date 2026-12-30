@@ -29,6 +29,8 @@ def _show(approval: dict) -> str:
            f"from {approval['agent']}"
     if approval["state"] == "performing":
         line += "  (outcome unknown: check the outside system, then `ach approve resolve`)"
+    if approval["state"] == "performed" and approval.get("outcome"):
+        line += f"  ({approval['outcome']})"
     return line + (f"  ({approval['refusal']})" if approval["refusal"] else "")
 
 

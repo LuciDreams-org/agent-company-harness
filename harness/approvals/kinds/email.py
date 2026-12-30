@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import re
 
+from harness.approvals.kinds import reported
 from harness.company.table import Company
 from harness.proofs import load_adapter
 
@@ -73,5 +74,5 @@ def perform(company: Company, approval: dict, draft: str) -> str:
     spec = company.adapters.get("sender")
     if not spec:
         raise ValueError("no sender adapter in [adapters]")
-    load_adapter(spec, company.root).send(company.root, approval["id"], to, subject, body)
-    return f"email sent to {', '.join(to)}"
+    result = load_adapter(spec, company.root).send(company.root, approval["id"], to, subject, body)
+    return reported(result, f"email sent to {', '.join(to)}")  # a status saying "not sent" is never shown as sent
