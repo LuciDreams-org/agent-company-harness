@@ -25,3 +25,6 @@ Findings: no tool shows repair status (now says a person will check and points t
 
 Task: sweep the inbox (tests/real/dry_runs.py, two fixture emails). The run read both messages with its read tools only, wrote triage.json and made two reply-draft tasks with the message ids, and went to the checker. The driver first expected done; every task of this agent goes to the checker, so the driver was corrected, and the run itself is a pass.
 Dry run: 60dfee148ecf0b55c12ef7fa818280551900850300b404b34890cd1a51096d6e r-973fc76e19 pass
+
+Version 4 (a failed facts step now stops the run, and a reply draft names the shopper's message in an In-Reply-To line): the same sweep read both messages with its read tools only, wrote triage.json and went to the checker.
+Dry run: 420edc830267d1953ae3dd5c84bd6cb907e4be206049274daa69eb041024c2d6 r-452bed036f pass

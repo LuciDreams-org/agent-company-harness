@@ -99,6 +99,56 @@ class TestCheckerLoop(CompanyTest):
             if not path.parent.name.startswith("checker-"):
                 self.assertNotIn("CONDUCT-MARKER", path.read_text())
 
+    def test_the_checkers_summary_message_and_notes_are_kept_for_owners_only(self):
+        """Decision 30: kept on the verdict record and shown with it; only the reasons go to the maker."""
+        steps = [done_step(files={"out.md": f"draft {n}\n"}) for n in range(2)]
+        said = {"summary": "SUMMARY-MARKER: two of three sections are fine", "message": "MESSAGE-MARKER for maya",
+                "notes": ["NOTE-MARKER: the maker skipped the checklist", 7]}
+        first = {"result": {**reject("line 4 has a phone number")["result"], **said}}
+        self.plan({"news8": steps, "checker:news8": [first, {"result": {**PASS["result"], "summary": "all fixed"}}]})
+        task_id = self.add("news8")
+        self.assertEqual(self.until_settled(task_id)["state"], "done")
+        verdicts = list(records.read(self.company, task_id=task_id, kind="verdict"))
+        self.assertEqual(verdicts[0]["detail"]["summary"], said["summary"])
+        self.assertEqual(verdicts[0]["detail"]["message"], said["message"])
+        self.assertEqual(verdicts[0]["detail"]["notes"], [said["notes"][0]])
+        self.assertIn("(summary: SUMMARY-MARKER", verdicts[0]["what"])
+        self.assertEqual(verdicts[1]["what"], "pass: ok (summary: all fixed)")
+        shown = self.ach("task", "show", task_id).stdout
+        self.assertIn("verdict reject: line 4 has a phone number (summary: SUMMARY-MARKER", shown)
+        self.assertIn("verdict pass: ok (summary: all fixed)", shown)
+        for path in (self.company / "runs").glob("r-*/prompt-seen.md"):  # the maker's runs
+            text = path.read_text()
+            for marker in ("SUMMARY-MARKER", "MESSAGE-MARKER", "NOTE-MARKER"):
+                self.assertNotIn(marker, text)
+        notes = list((self.company / "memory").rglob("*.md"))
+        self.assertFalse(any("NOTE-MARKER" in p.read_text() for p in notes))
+        import os
+        import subprocess
+        import sys
+
+        from tests.support import ROOT
+
+        in_run = subprocess.run([sys.executable, str(ROOT / "bin" / "run" / "ach"), "task", "show"],
+                                capture_output=True, text=True, cwd=self.company,
+                                env={**os.environ, "ACH_RUN_ID": "r-0123456789", "ACH_TASK_ID": task_id,
+                                     "ACH_COMPANY_DIR": str(self.company)})
+        self.assertIn("line 4 has a phone number", in_run.stdout)  # the reasons, as messages
+        self.assertNotIn("SUMMARY-MARKER", in_run.stdout + in_run.stderr)
+
+    def test_a_blocked_checker_keeps_its_words_off_the_task_reason(self):
+        """Decision 30: the task's reason reaches the maker; the checker's words stay on its verdict."""
+        self.plan({"news9": [done_step()], "checker:news9": [
+            {"result": {"status": "blocked", "summary": "s", "message": "MESSAGE-MARKER \x1b[2J see conduct"}}]})
+        task_id = self.add("news9")
+        task = self.until_settled(task_id)
+        self.assertEqual(task["state"], "needs_person")
+        self.assertNotIn("MESSAGE-MARKER", task["state_reason"])
+        [verdict] = list(records.read(self.company, task_id=task_id, kind="verdict"))
+        self.assertEqual(verdict["ended"], "blocked")
+        self.assertIn("MESSAGE-MARKER", verdict["detail"]["message"])
+        self.assertNotIn("\x1b", verdict["detail"]["message"] + verdict["what"])  # printed to a terminal
+
     def test_third_reject_goes_to_a_person(self):
         steps = [done_step(files={"out.md": f"draft {n}\n"}) for n in range(4)]
         self.plan({"news4": steps, "checker:news4": [reject()]})

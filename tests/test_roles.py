@@ -80,6 +80,20 @@ class TestRoleFormat(unittest.TestCase):
         (self.company / "roles" / "ops.md").write_text(role + "\nOne more line.\n")
         self.assertTrue([p for p in roles.check(self.company, final=True) if "reviews/ops.md" in p])
 
+    def test_a_later_failed_dry_run_is_not_hidden_by_an_earlier_pass(self):
+        """Decision 29: the latest dry-run line of the current role file decides."""
+        role = (self.company / "roles" / "ops.md").read_text()
+        log = self.company / "roles" / "reviews" / "ops.md"
+        base = "\n".join(ln for ln in log.read_text().splitlines() if not ln.startswith("Dry run:")) + "\n"
+        digest = hashlib.sha256(role.encode()).hexdigest()
+        old = "0" * 64  # a dry run of an older role file never counts
+        log.write_text(base + f"\nDry run: {digest} r-0123456789 pass\nDry run: {digest} r-0123456790 fail\n")
+        found = [p for p in roles.check(self.company, final=True) if "reviews/ops.md" in p]
+        self.assertTrue(any("latest dry run of the current role file failed" in p for p in found), found)
+        log.write_text(base + f"\nDry run: {digest} r-0123456790 fail\nDry run: {digest} r-0123456791 pass\n"
+                              f"Dry run: {old} r-0123456792 fail\n")
+        self.assertFalse([p for p in roles.check(self.company, final=True) if "reviews/ops.md" in p])
+
 
 class TestHomesJoin(unittest.TestCase):
     """Every skill on disk has exactly one home, under one plain path."""

@@ -764,6 +764,88 @@ class TestSenderStatus(ApprovalTest):
                 post.perform(company, {"id": "a-1"}, "hello")
 
 
+REPLY = ("To: rider@example.com\nSubject: Re: Your wheel\nIn-Reply-To: <m-1@example.com>\n"
+         "References: <m-0@example.com>\n\nHello,\nyour wheel is trued and ready.\n")
+OLD_SENDER = '''from pathlib import Path
+
+
+class Sender:
+    """A sender written before replies existed: no thread argument."""
+    def send(self, company_root, approval_id, to, subject, body):
+        (Path(company_root) / "state" / "outbox" / f"{approval_id}.old.eml").write_text(body, encoding="utf-8")
+'''
+
+
+class TestReplyInThread(ApprovalTest):
+    """Decision 31: a reply names the message it answers; it reaches the sender, the owner sees it, the hash
+    covers it, and a sender that cannot reply in a thread sends nothing."""
+
+    def test_a_reply_reaches_the_sender_and_the_owner_sees_the_thread(self):
+        self.file_one(draft=REPLY)
+        [approval] = self.approvals()
+        post = next(p for p in self.chat_posts() if f"Approval request {approval['id']}" in p)
+        self.assertIn("Reply in thread: Re: Your wheel", post)
+        self.assertIn("In-Reply-To: <m-1@example.com>", post)
+        reply = self.ach("chat", "route", "--from", "maya", "--text", f"approve {approval['id']}").stdout
+        self.assertIn("in reply to <m-1@example.com>", reply)
+        sent = (self.company / "state" / "outbox" / f"{approval['id']}.eml").read_text()
+        self.assertIn("In-Reply-To: <m-1@example.com>\nReferences: <m-0@example.com> <m-1@example.com>\n", sent)
+
+    def test_the_hash_covers_the_reply_lines(self):
+        self.file_one(draft=REPLY)
+        [approval] = self.approvals()
+        (self.company / approval["draft_path"]).write_text(REPLY.replace("<m-1@example.com>", "<m-9@example.com>"))
+        self.assertEqual(self.ach("approve", approval["id"], check=False).returncode, 1)
+        self.assertIn("the draft changed", self.approvals()[0]["refusal"])
+
+    def test_a_sender_that_cannot_reply_in_a_thread_sends_nothing(self):
+        (self.company / "adapters").mkdir()
+        (self.company / "adapters" / "oldsender.py").write_text(OLD_SENDER)
+        table = self.company / "company.toml"
+        table.write_text(table.read_text().replace('sender = "harness.testing.fakes:OutboxSender"',
+                                                   'sender = "adapters.oldsender:Sender"'))
+        self.ach("gen")
+        self.file_one(draft=REPLY)
+        [approval] = self.approvals()
+        proc = self.ach("chat", "route", "--from", "maya", "--text", f"approve {approval['id']}", check=False)
+        self.assertIn("nothing was sent", proc.stdout + proc.stderr)
+        self.assertIn("cannot reply in a thread", proc.stdout + proc.stderr)
+        self.assertEqual(self.approvals()[0]["state"], "approved")
+        self.assertFalse((self.company / "state" / "outbox" / f"{approval['id']}.old.eml").exists())
+        self.file_one(draft=EMAIL.replace("ready.", "ready!"))  # a new mail still goes through that sender
+        [new] = [a for a in self.approvals() if a["id"] != approval["id"]]  # the same second: not by order
+        self.ach("approve", new["id"])
+        self.assertTrue((self.company / "state" / "outbox" / f"{new['id']}.old.eml").exists())
+
+    def test_reply_lines_that_are_not_well_formed_are_refused(self):
+        from harness.approvals.kinds import email
+
+        self.assertEqual(email.check_draft(REPLY), "")
+        head = "To: rider@example.com\nSubject: Re: Your wheel\n"
+        for lines, words in (("References: <m-0@example.com>\n", "References line needs an In-Reply-To"),
+                             ("In-Reply-To: m-1\n", "needs one message id"),
+                             ("In-Reply-To: <a@example.com> <c@example.com>\n", "needs one message id"),
+                             ("In-Reply-To: <a@example.com>\nReferences: <m-0@example.com> junk\n", "up to 20 message ids"),
+                             ("In-Reply-To: <a@example.com>\nIn-Reply-To: <c@example.com>\n", "unexpected header line")):
+            with self.subTest(lines=lines):
+                self.assertIn(words, email.check_draft(head + lines + "\nHello.\n"))
+        a, b = "<x-a@example.com>", "<x-b@example.com>"
+        moved = email.thread_of(head + f"In-Reply-To: {b}\nReferences: {b} {a} {a}\n\nHi.\n")
+        self.assertEqual(moved["references"], [a, b])  # the parent goes last, once
+
+    def test_only_a_keyword_thread_with_a_default_or_kwargs_counts(self):
+        from harness.approvals.kinds.email import takes_thread
+
+        def positional_only(a, b, c, d, e, thread=None, /): ...
+        def required(a, b, c, d, e, thread): ...
+        def keyword(a, b, c, d, e, *, thread=None): ...
+        def kwargs(a, b, c, d, e, **extra): ...
+        def old(a, b, c, d, e): ...
+
+        self.assertEqual([takes_thread(f) for f in (positional_only, required, keyword, kwargs, old, len)],
+                         [False, False, True, True, False, False])
+
+
 class TestCompanyAdapters(ApprovalTest):
     """Decision 24: `adapters.<name>` in [adapters] is the company's own file adapters/<name>.py."""
 

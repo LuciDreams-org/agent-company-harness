@@ -18,6 +18,13 @@ from harness.memory import notes
 MAX_REVIEW_ROUNDS = 3
 MAX_SHORT_NOTES_PER_REVIEW = 3  # one review cannot fill the agent's hot tier
 UNFINISHED = "the review ended without a verdict"
+MAX_SUMMARY_CHARS = 500
+MAX_MESSAGE_CHARS = 2000
+
+
+def _one_line(value: object, limit: int) -> str:
+    """One plain line: hidden and control characters out (it is printed to an owner's terminal)."""
+    return notes.clean_line(value, limit) if isinstance(value, str) else ""
 
 
 def _collect(company: Company, task: dict, run_id: str, reasons: list[str]) -> None:
@@ -71,8 +78,15 @@ def finish_checker(conn, company: Company, task: dict, run_id: str, run_dir: Pat
         return _move(conn, company, task, "needs_person", f"checker run failed: {exc}", run_id)
     if result["status"] != "done":
         _note(company, task, run_id, requests.checker_rejected(conn, company, task, run_id, UNFINISHED))
-        detail = result.get("message") or result.get("summary") or "no detail"
-        return _move(conn, company, task, "needs_person", f"checker {result['status']}: {detail}", run_id)
+        # The task's reason is visible to the maker (`ach task show` in a run): the checker's own words go on
+        # its verdict record for owners only.
+        said = {k: v for k, v in (("summary", _one_line(result.get("summary"), MAX_SUMMARY_CHARS)),
+                                  ("message", _one_line(result.get("message"), MAX_MESSAGE_CHARS))) if v}
+        records.write(company.root, "verdict", who="checker", task_id=task["id"], run_id=run_id,
+                      what=f"{result['status']}: {said.get('message') or said.get('summary') or 'no detail'}",
+                      ended=result["status"], detail={"round": task["review_round"] + 1, **said})
+        return _move(conn, company, task, "needs_person", f"checker {result['status']}: its words are on the "
+                     "verdict record (`ach task show`, owners)", run_id)
 
     path = work_file(company, task["id"])
     work = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
@@ -90,8 +104,20 @@ def finish_checker(conn, company: Company, task: dict, run_id: str, run_dir: Pat
     if result["verdict"] == "reject" and not reasons:
         _note(company, task, run_id, requests.checker_rejected(conn, company, task, run_id))
         return _move(conn, company, task, "needs_person", "checker rejected with no reason", run_id)
-    records.write(company.root, "verdict", who="checker", what=f"{result['verdict']}: {'; '.join(reasons) or 'ok'}",
-                  task_id=task["id"], run_id=run_id, ended=result["verdict"], detail=detail)
+    # The checker's own summary, message and notes are kept on the verdict record, for owners. They never
+    # become messages or notes of the maker: only the reasons go back to it (conduct notes stay out).
+    summary = _one_line(result.get("summary"), MAX_SUMMARY_CHARS)
+    if summary:
+        detail["summary"] = summary
+    message = _one_line(result.get("message"), MAX_MESSAGE_CHARS)
+    if message:
+        detail["message"] = message
+    kept = [n for n in (_one_line(n, 300) for n in result.get("notes") or [] if isinstance(n, str)) if n]
+    if kept:
+        detail["notes"] = kept[:3]
+    shown = f"{result['verdict']}: {'; '.join(reasons) or 'ok'}" + (f" (summary: {summary})" if summary else "")
+    records.write(company.root, "verdict", who="checker", what=shown, task_id=task["id"], run_id=run_id,
+                  ended=result["verdict"], detail=detail)
 
     if result["verdict"] == "pass":
         # The move first: if a person stopped the task meanwhile, the move fails and nothing is released

@@ -21,6 +21,8 @@ A step may hold:
               `{now}` in the text becomes the current UTC time
     background  {"seconds": s, "file": path relative to the company folder}: start a child that writes
               the file after s seconds (it must die with the run)
+    commands  argument lists run one after the other in the run folder with the run's environment, as the
+              agent's Bash would (`ach` is then the run's own `ach`); after the files, before the sleep
 
 The step counter per key lives in <company>/state/stub-steps.json. The last step repeats.
 """
@@ -93,6 +95,8 @@ def main() -> int:
         subprocess.Popen([sys.executable, "-c", f"import pathlib, time; time.sleep({seconds}); "
                           f"pathlib.Path({str(target)!r}).write_text('late')"],
                          stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    for command in step.get("commands", []):  # as the agent's Bash would: in the run folder, the run's PATH
+        subprocess.run(command, cwd=run_dir, check=False, stdin=subprocess.DEVNULL)
     if step.get("sleep"):
         time.sleep(float(step["sleep"]))
     if step.get("board_state"):  # a person moves the task while the run is going

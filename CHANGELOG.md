@@ -4,6 +4,20 @@ One section per version, newest first. `bin/ach-update` prints the "Must do" lin
 installed one, up to the new one. The version in `harness/VERSION` goes up with every pushed change that a
 company must act on.
 
+## 0.5.0 (2026-12-30)
+
+Changed:
+- An email draft may carry `In-Reply-To:` and `References:` lines to reply in an existing thread. The chat post shows "Reply in thread: <subject>", the draft hash covers the lines, and the sender gets them as `thread={"in_reply_to": ..., "references": [...]}`. A sender whose `send` takes no `thread` argument is not called for a reply: the request stays approved with a note, never sent as a new thread.
+- The checker's summary, message and notes are kept on its verdict record; `ach task show` lists the verdicts with the summary for owners (not inside a run).
+- `ach roles check --final` judges the latest dry-run line of the current role file; a later failed line fails the check.
+- Inside a run, `ach facts extract` writes nothing under `state/` (model call folder and record in `<run>/.ach/`), so it works behind the separate agent login of `docs/GO-LIVE.md` section 5. A failed facts step stops the run, its result is not used, and the task goes to a person.
+- Run outputs may not name `.ach/`.
+
+Must do:
+- If your sender should reply in threads, give its `send` a `thread=None` keyword argument and set the reply headers from it (`thread["in_reply_to"]`, `thread["references"]`). Until then, approved replies stay approved with the note "the sender cannot reply in a thread".
+- If a role file tells an agent to go on without facts when `ach facts extract` fails, change it: the run is now stopped. Then do a new dry run of that role file before the final role check.
+- Behind the separate agent login, run the check in `docs/GO-LIVE.md` section 5, item 7. A company model adapter must write no file under `state/` when the facts step uses it.
+
 ## 0.4.0 (2026-12-30)
 
 Changed:

@@ -7,7 +7,7 @@ generator writes the header. A version line `Version <n>, <YYYY-MM-DD>` follows 
 Review log (`roles/reviews/<agent>.md`): one `## Round <n>` section per review round, each with the lines
 `Reviewer:`, `Date:`, `Tasks walked:` and `Findings:`. Default level: at least one round. `--final` (wave 8
 and the tagged suite): at least 3 rounds and a dry-run line `Dry run: <file sha256> <run id> <result>`
-whose hash matches the role file as it is now.
+whose hash matches the role file as it is now. The latest such line decides: it must say `pass`.
 """
 
 from __future__ import annotations
@@ -69,8 +69,14 @@ def review_log(agent: str, text: str, role_text: str, *, final: bool) -> list[st
         if len(rounds) < FINAL_ROUNDS:
             problems.append(f"{where}: final level needs {FINAL_ROUNDS} rounds, found {len(rounds)}")
         digest = hashlib.sha256(role_text.encode("utf-8")).hexdigest()
-        if not any(m.group(1) == digest and m.group(3) == "pass" for m in DRY_RUN_RE.finditer(text)):
+        # The latest dry-run line of the current role file decides: a later failed run is not hidden by an
+        # earlier pass.
+        current = [m.group(3) for m in DRY_RUN_RE.finditer(text) if m.group(1) == digest]
+        if not current:
             problems.append(f"{where}: final level needs a passing dry run of the current role file")
+        elif current[-1] != "pass":
+            problems.append(f"{where}: the latest dry run of the current role file failed; a passing one must "
+                            "come after it")
     return problems
 
 

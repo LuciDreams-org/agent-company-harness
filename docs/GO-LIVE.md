@@ -114,8 +114,9 @@ one:
 2. Run the approval commands and the chat router under the owners' login, which can open the sending keys.
 3. Put the push gate on the server side as well (a required check on the site repository that runs the
    same `ach gate push`), because a local hook can be skipped.
-4. Model calls with no tools (promote, nightly additions, facts, role diagnosis) start in a folder under
-   the company's `state/`. A rules file above the company folder loads into them too (`docs/DECISIONS.md`, decision 2). Such
+4. Model calls with no tools (promote, nightly additions, facts from an owner session, role diagnosis)
+   start in a folder under the company's `state/`; the facts step inside a run starts its call in the
+   run folder (item 7). A rules file above the company folder loads into them too (`docs/DECISIONS.md`, decision 2). Such
    a call has no tools, so the file can only colour an answer the script checks anyway. To avoid even that,
    keep the company folder outside any folder with a rules file.
 5. Start the agent runs themselves under a third login, which cannot write `state/` at all (the runner
@@ -127,6 +128,25 @@ one:
 6. Point `runner.test_command` at a script that refuses any repository outside the company's own list, and
    runs the tests under the agent login, so the `dev-task` check never runs agent-written code with the
    runner's keys. Leave the `page-live` check off agents whose pages are not public.
+7. The facts step (`ach facts extract` inside a run) keeps working under the agent login of item 5. It
+   writes nothing under `state/`: the model call starts in `<run folder>/.ach/model-calls/`, the facts
+   file goes next to the text, and its record goes to `<run folder>/.ach/facts.jsonl`, which the runner
+   copies into the records after the run. The agent login needs read access to the company folder and
+   the harness, and the model login (`runner.pass_env`). A company model adapter (`[adapters] model`)
+   must then write no file under `state/` either. Once the step has started, any failure counts, a wrong
+   path or a file that is too big included: it leaves `<run folder>/.ach/facts-failed.json`, and a step
+   killed before it ended leaves its `.ach/facts-running-<id>.json`. On either, the runner stops the run
+   at once, uses none of its result (no new tasks, no approval requests), and moves the task to a person
+   with the reason "the facts step failed (...)". So the defence against instructions hidden in outside
+   text is not lost without notice. A command line the run's `ach` refuses never starts the step and
+   leaves no file: the role file must tell the agent to stop then too. The call's folder is inside the run
+   folder, so it may also load the run's `.claude/settings.json` (block rules and a warning hook only);
+   the call has no tools either way.
+   Check it once after the switch: give an agent that reads outside text one task with an email. The run's
+   `.ach/facts.jsonl` holds a line, `ach task show <task>` shows no "facts step failed" reason, and nothing
+   under `state/` belongs to the agent login (`find <company>/state -user ach-agent` prints nothing). The
+   default check proves the same with `state/` closed to writes
+   (`tests/test_facts.py::TestFactsBehindTheWall`).
 
 ## 6. Updates
 

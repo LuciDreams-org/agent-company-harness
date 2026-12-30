@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 
 from harness import records
 from harness.board import actions, db, reach
@@ -51,6 +52,9 @@ def show_text(root, task_id: str) -> str:
     lines = [json.dumps(task, indent=2)]
     for record in records.read(root, task_id=task_id, kind="message"):
         lines.append(f"{record['ts']}  {record['who']}: {record['what']}")
+    if not os.environ.get("ACH_RUN_ID"):  # the checker's verdicts with its summary, for owners; never in a run
+        for record in records.read(root, task_id=task_id, kind="verdict"):
+            lines.append(f"{record['ts']}  verdict {record['what']}")
     return "\n".join(lines)
 
 

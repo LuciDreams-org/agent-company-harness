@@ -32,8 +32,11 @@ class ModelError(RuntimeError):
     """A model call that failed or gave no usable answer."""
 
 
-def call_dir(company_root: Path) -> Path:
-    folder = Path(company_root) / "state" / "model-calls" / f"m-{secrets.token_hex(5)}"
+def call_dir(company_root: Path, call_root: Path | None = None) -> Path:
+    """A fresh folder for one call: under `state/model-calls/`, or under `call_root` when given (the facts
+    step inside an agent run, whose login may not write `state/`)."""
+    base = Path(call_root) if call_root is not None else Path(company_root) / "state" / "model-calls"
+    folder = base / f"m-{secrets.token_hex(5)}"
     folder.mkdir(parents=True, exist_ok=False)
     return folder
 
@@ -69,8 +72,8 @@ class ClaudeModel:
 
     command = COMMAND
 
-    def ask(self, company_root: Path, prompt: str) -> str:
-        folder = call_dir(company_root)
+    def ask(self, company_root: Path, prompt: str, call_root: Path | None = None) -> str:
+        folder = call_dir(company_root, call_root)
         (folder / "mcp.json").write_text('{"mcpServers": {}}\n', encoding="utf-8")
         (folder / "prompt.md").write_text(prompt, encoding="utf-8")
         env = {k: v for k, v in os.environ.items() if not k.startswith("ACH_")}
@@ -95,8 +98,14 @@ def adapter(adapters: dict[str, str], company_root: Path) -> object:
     return load_adapter(adapters.get("model") or DEFAULT_SPEC, company_root)
 
 
-def ask(company_root: Path, adapters: dict[str, str], prompt: str) -> str:
-    answer = adapter(adapters, company_root).ask(Path(company_root), prompt)
+def ask(company_root: Path, adapters: dict[str, str], prompt: str, call_root: Path | None = None) -> str:
+    """`call_root` reaches the default adapter only; a company's own model adapter keeps its own files (behind
+    the wall of docs/GO-LIVE.md section 5 it must not write `state/` for the facts step)."""
+    model = adapter(adapters, company_root)
+    if call_root is not None and isinstance(model, ClaudeModel):
+        answer = model.ask(Path(company_root), prompt, call_root=call_root)
+    else:
+        answer = model.ask(Path(company_root), prompt)
     if not isinstance(answer, str):
         raise ModelError("the model adapter must return text")
     return answer
@@ -118,5 +127,5 @@ def json_answer(text: str) -> dict:
     raise ModelError("the model gave no JSON object")
 
 
-def ask_json(company_root: Path, adapters: dict[str, str], prompt: str) -> dict:
-    return json_answer(ask(company_root, adapters, prompt))
+def ask_json(company_root: Path, adapters: dict[str, str], prompt: str, call_root: Path | None = None) -> dict:
+    return json_answer(ask(company_root, adapters, prompt, call_root))

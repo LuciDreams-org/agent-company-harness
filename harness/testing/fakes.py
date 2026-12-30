@@ -30,8 +30,11 @@ class FakeChat:
 
 
 class OutboxSender:
-    def send(self, company_root: Path, approval_id: str, to: list[str], subject: str, body: str) -> None:
-        message = f"To: {', '.join(to)}\nSubject: {subject}\n\n{body}"
+    def send(self, company_root: Path, approval_id: str, to: list[str], subject: str, body: str,
+             thread: dict | None = None) -> None:
+        reply = (f"In-Reply-To: {thread['in_reply_to']}\nReferences: {' '.join(thread['references'])}\n"
+                 if thread else "")
+        message = f"To: {', '.join(to)}\nSubject: {subject}\n{reply}\n{body}"
         with (_outbox(company_root) / f"{approval_id}.eml").open("x", encoding="utf-8") as out:
             out.write(message)
 

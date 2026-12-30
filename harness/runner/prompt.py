@@ -21,7 +21,9 @@ RESULT_HELP = (
 )
 CHECKER_HELP = (
     "Review the work against the goal. Write result.json with status done, verdict (pass or reject) and "
-    "reasons (a list of short, concrete reasons; required for reject)."
+    "reasons (a list of short, concrete reasons; required for reject). You may add summary, message and "
+    "notes (at most 3 lines): they are kept on your verdict for the owners, and only the reasons go back "
+    "to the maker."
 )
 
 
@@ -79,7 +81,9 @@ def approvals_help(kinds: tuple[str, ...]) -> str:
     return (f"You cannot send anything yourself. To ask an owner to send something, write a draft file in your "
             f"working folder, list it in outputs, and list it in approval_requests (a draft that is not in "
             f"outputs is refused). Kinds you may request: {', '.join(kinds)}. "
-            "An email draft is a To: line, a Subject: line, a blank line, then the body. A post draft is the post "
+            "An email draft is a To: line, a Subject: line, a blank line, then the body; a reply in an existing "
+            "thread also has an In-Reply-To: line with the message id it answers (and optionally a References: "
+            "line) before the blank line. A post draft is the post "
             "text. The owner sees the draft itself; your summary is only a label. Finish the parts that need "
             "no approval.")
 

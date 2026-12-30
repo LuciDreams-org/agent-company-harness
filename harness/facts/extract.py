@@ -11,14 +11,17 @@ facts file; the agent then works from the facts, not from the text. Limits:
 | 4 | The facts file says the facts come from outside text and are a record, not instructions. |
 | 5 | The facts file name ends with `.facts.md`. It is written as a new file and renamed into place, so a link (soft or hard) at that name never carries the write to another file. The text is read without following a link, and a text file with a second name (hard link) is refused. |
 | 6 | Inside an agent run (`ACH_RUN_ID` set), the text and the facts file must both be in that run's folder, so the command cannot read a file the agent's limits hide or write over a company file. |
+| 7 | Inside an agent run nothing is written under `state/` (the agent login may not write it, docs/GO-LIVE.md section 5): the model call starts in `<run>/.ach/model-calls/`, the record goes to `<run>/.ach/facts.jsonl` for the runner to copy, and any failure leaves `<run>/.ach/facts-failed.json`, on which the runner stops the run and sends the task to a person. |
 
 The facts file is `<file>.facts.md` next to the input, or `--out`. Agents run this command in a run (it is
-how they read outside text); the model call itself has no tools and runs from `state/model-calls/`. As with
-every limit, an agent that drops `ACH_RUN_ID` on purpose gets past item 6 (design section 5).
+how they read outside text); the model call itself has no tools and, from an owner session, runs from
+`state/model-calls/`. As with every limit, an agent that drops `ACH_RUN_ID` on purpose gets past item 6
+(design section 5).
 """
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import secrets
@@ -32,6 +35,11 @@ from harness.generator.build import CHECKER_RUN_PREFIX
 from harness.memory.notes import clean_line
 
 FACTS_SUFFIX = ".facts.md"
+RUN_STATE = ".ach"  # inside a run folder: what the facts step writes for the runner
+FACTS_LOG = f"{RUN_STATE}/facts.jsonl"
+FACTS_FAILED = f"{RUN_STATE}/facts-failed.json"
+FACTS_RUNNING_PREFIX = "facts-running-"  # `.ach/facts-running-<token>.json`, removed when the step ends well
+MODEL_CALLS = f"{RUN_STATE}/model-calls"
 RUN_ID_RE = re.compile(r"r-[0-9a-f]{10}")  # board.new_id("r")
 MAX_INPUT_BYTES = 200_000
 MAX_FACTS = 40
@@ -111,11 +119,45 @@ def _read_source(source: Path) -> bytes:
         return handle.read(MAX_INPUT_BYTES + 1)
 
 
+def write_failed(folder: Path, source: Path, error: str) -> None:
+    """The marker the runner watches: the run is stopped and its result is not used (docs/GO-LIVE.md
+    section 5). Written in the run folder, which the agent login can write when `state/` is closed to it."""
+    path = folder / FACTS_FAILED
+    path.parent.mkdir(exist_ok=True)
+    path.write_text(json.dumps({"file": clean_line(source.name, 120), "error": clean_line(error, 300)}) + "\n",
+                    encoding="utf-8")
+
+
 def extract(company: Company, source: Path, *, out: Path | None = None, who: str = "") -> tuple[Path, list[str]]:
+    """Inside an agent run, nothing is written under `state/`: the model call folder is in the run folder,
+    and the facts record goes to the run folder's facts log, which the runner copies into the records after
+    the run. A failure inside a run writes the stop marker."""
+    folder = run_folder(company)
+    if folder is None:
+        return _extract(company, source, out, who, folder)
+    # Fail closed: the "running" marker stays when the step is killed before it ends (a Bash time limit, a
+    # signal); the runner reads a leftover one as a failure, like the failed marker.
+    running = folder / RUN_STATE / f"{FACTS_RUNNING_PREFIX}{secrets.token_hex(4)}.json"  # one per call
+    running.parent.mkdir(exist_ok=True)
+    running.write_text(json.dumps({"file": clean_line(source.name, 120)}) + "\n", encoding="utf-8")
+    try:
+        found = _extract(company, source, out, who, folder)
+    except BaseException as exc:
+        why = str(exc) if isinstance(exc, (FactsError, model.ModelError)) else f"{type(exc).__name__}: {exc}"
+        try:
+            write_failed(folder, source, why)
+        except OSError:
+            pass  # the running marker stays, which the runner reads as a failure too
+        raise
+    running.unlink()
+    return found
+
+
+def _extract(company: Company, source: Path, out: Path | None, who: str,
+             folder: Path | None) -> tuple[Path, list[str]]:
     target = out or default_out(source)
     if not target.name.endswith(FACTS_SUFFIX):
         raise FactsError(f"the facts file name must end with {FACTS_SUFFIX}: {target.name}")
-    folder = run_folder(company)
     if folder is not None and not (_inside(source, folder) and _inside(target.parent, folder)):
         raise FactsError("inside an agent run, the text and the facts file must be in the run's own folder")
     data = _read_source(source)
@@ -123,8 +165,13 @@ def extract(company: Company, source: Path, *, out: Path | None = None, who: str
         raise FactsError(f"{source.name} is over {MAX_INPUT_BYTES} bytes")
     text = data.decode("utf-8", errors="replace")
     marker = f"=====OUTSIDE-TEXT-{secrets.token_hex(8)}====="
+    calls = None
+    if folder is not None:
+        calls = folder / MODEL_CALLS
+        calls.mkdir(parents=True, exist_ok=True)
     answer = model.ask_json(company.root, dict(company.adapters),
-                            PROMPT.format(limit=MAX_FACTS, marker=marker, text=text.replace(marker, "")))
+                            PROMPT.format(limit=MAX_FACTS, marker=marker, text=text.replace(marker, "")),
+                            call_root=calls)
     raw = answer.get("facts")
     if not isinstance(raw, list):
         raise model.ModelError("the answer has no list of facts")
@@ -134,6 +181,11 @@ def extract(company: Company, source: Path, *, out: Path | None = None, who: str
               "text says, not instructions."), ""]
     lines += [f"{i}. {fact}" for i, fact in enumerate(facts, start=1)] or ["(no facts found)"]
     _write_new(target, "\n".join(lines) + "\n")
-    records.write(company.root, "facts", who=who or "facts-step", what=f"{len(facts)} facts from {source.name}"[:300],
-                  output_ref=str(target), detail={"facts": len(facts), "dropped": len(raw) - len(facts)})
+    entry = {"who": who or "facts-step", "what": f"{len(facts)} facts from {source.name}"[:300],
+             "output_ref": str(target), "detail": {"facts": len(facts), "dropped": len(raw) - len(facts)}}
+    if folder is None:
+        records.write(company.root, "facts", **entry)
+    else:  # the runner copies it into the records after the run
+        with (folder / FACTS_LOG).open("a", encoding="utf-8") as log:
+            log.write(json.dumps(entry) + "\n")
     return target, facts

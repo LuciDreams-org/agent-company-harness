@@ -11,6 +11,7 @@ import hashlib
 import json
 import os
 import signal
+import stat
 import subprocess
 import sys
 import time
@@ -23,6 +24,7 @@ from harness.approvals import requests, tiers
 from harness.board import actions, db, running
 from harness.board import tasks as board
 from harness.company.table import Company, CompanyError, load
+from harness.facts import extract as facts_step
 from harness.generator import build
 from harness.generator.build import PLACEHOLDER
 from harness.integrations import config as integrations
@@ -39,6 +41,7 @@ MAX_NOTES = 3
 MAX_NEW_TASKS = 5  # per run: a run cannot flood the board
 MAX_APPROVALS = 3  # per run: an owner is not flooded with requests
 TIMEOUT_EXIT = 124
+FACTS_EXIT = 125  # the run was stopped because its facts step failed
 RUNNER_FILES = frozenset({"prompt.md", "result.json", "transcript.jsonl", "stderr.txt", "mcp.json",
                           "prompt-seen.md"})
 
@@ -82,7 +85,8 @@ def read_result(run_dir: Path, *, checker: bool) -> dict:
             raise ResultError(f"{key} must be a list")
     if not all(_relative_path(o) for o in result.get("outputs", [])):
         raise ResultError("outputs must be paths inside the run folder")
-    if any(o.strip("./") in RUNNER_FILES or Path(o).parts[:1] == (".claude",) for o in result.get("outputs", [])):
+    if any(o.strip("./") in RUNNER_FILES or Path(o).parts[:1] in ((".claude",), (facts_step.RUN_STATE,))
+           for o in result.get("outputs", [])):
         raise ResultError("outputs may not name the runner's own files")
     for key in ("repo", "summary", "message", "page", "post_id"):
         if key in result and not isinstance(result[key], str):
@@ -172,14 +176,17 @@ def run_env(company: Company, extra_env: dict[str, str] | None, markers: dict[st
     return env
 
 
-def _wait_unreaped(pid: int, timeout_s: float | None) -> bool:
-    """Wait until the process ends, without reaping it. False when the time limit passes first. No time
-    limit (None, the default of the company table) waits as long as the run takes."""
+def _wait_unreaped(pid: int, timeout_s: float | None, stop=None) -> bool:
+    """Wait until the process ends, without reaping it. False when the time limit passes first, or when
+    `stop()` turns true (the facts step failed). No time limit (None, the default of the company table)
+    waits as long as the run takes."""
     deadline = None if timeout_s is None else time.monotonic() + timeout_s
     while True:
         if os.waitid(os.P_PID, pid, os.WEXITED | os.WNOWAIT | os.WNOHANG) is not None:
             return True
         if deadline is not None and time.monotonic() >= deadline:
+            return False
+        if stop is not None and stop():
             return False
         time.sleep(0.05)
 
@@ -200,7 +207,9 @@ def execute(company: Company, agent: str, run_dir: Path, task_id: str, run_id: s
             return 127, time.monotonic() - started
         running.mark(company.root, task_id, pid=proc.pid, run_id=run_id, agent=agent)  # an owner may stop it
         try:
-            timed_out = not _wait_unreaped(proc.pid, company.run_timeout_s)
+            failed_facts = run_dir / facts_step.FACTS_FAILED
+            timed_out = not _wait_unreaped(proc.pid, company.run_timeout_s, stop=failed_facts.exists)
+            stopped = timed_out and failed_facts.exists()
             # Nothing the agent started may outlive its run (for example a loop waiting to answer its own
             # approval request): end the whole process group on every exit. The leader is not reaped yet,
             # so its process group id cannot have gone to another process.
@@ -209,7 +218,10 @@ def execute(company: Company, agent: str, run_dir: Path, task_id: str, run_id: s
             except (ProcessLookupError, PermissionError):
                 pass
             code = proc.wait()
-            if timed_out:
+            if stopped:
+                err.write(b"run stopped: the facts step failed\n")
+                code = FACTS_EXIT
+            elif timed_out:
                 err.write(f"run stopped after {company.run_timeout_s} s\n".encode())
                 code = TIMEOUT_EXIT
         finally:
@@ -398,6 +410,10 @@ def _run(conn, company: Company, task: dict, checker: bool) -> RunOutcome:
     run_dir = prepare_run_dir(company, agent, run_id, text, extra)
     started = datetime.now(UTC).replace(microsecond=0)
     exit_code, duration = execute(company, agent, run_dir, task["id"], run_id, extra.env)
+    _copy_facts_log(company, agent, task["id"], run_id, run_dir)
+    failed_facts = _facts_failure(run_dir)
+    if failed_facts is not None:
+        exit_code = FACTS_EXIT  # nothing of this run is used: no new tasks, no approval requests
     _copy_routing(company, task["id"], run_id, started)
     facts = transcript.parse(run_dir / "transcript.jsonl")
     records.write(company.root, "run_end", who=agent, what=f"run of {task['id']}", task_id=task["id"],
@@ -408,6 +424,9 @@ def _run(conn, company: Company, task: dict, checker: bool) -> RunOutcome:
                       task_id=task["id"], run_id=run_id, detail=failed)
     _remember_run(company, agent, task["id"], run_id, facts)
     task = board.get(conn, task["id"])
+    if failed_facts is not None:
+        state, reason = _stop_for_facts(conn, company, task, run_id, failed_facts, checker)
+        return RunOutcome(task["id"], run_id, exit_code, duration, state, reason)
     try:
         if checker:
             state, reason = review.finish_checker(conn, company, task, run_id, run_dir, exit_code)
@@ -439,6 +458,90 @@ def _run(conn, company: Company, task: dict, checker: bool) -> RunOutcome:
             and not task["needs_review"] and not filed):
         _file_result_approvals(conn, company, task, run_dir, result)
     return RunOutcome(task["id"], run_id, exit_code, duration, state, reason, result)
+
+
+MAX_FACTS_LOG_LINES = 20
+MAX_AGENT_FILE_BYTES = 64_000  # what the runner reads of a file the agent could write
+
+
+def _read_agent_file(path: Path) -> str | None:
+    """At most MAX_AGENT_FILE_BYTES of a plain file, never through a link (of the file or of `.ach`)."""
+    if path.parent.is_symlink():
+        return None
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+    except OSError:
+        return None
+    with os.fdopen(fd, "rb") as handle:
+        if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
+            return None
+        return handle.read(MAX_AGENT_FILE_BYTES).decode("utf-8", errors="replace")
+
+
+def _facts_failure(run_dir: Path) -> str | None:
+    """Why the facts step failed, as one line, or None. A failed marker, a "running" marker left by a step
+    that never ended (killed), and a link or odd file at either name all count as a failure."""
+    folder = run_dir / facts_step.RUN_STATE
+    path = run_dir / facts_step.FACTS_FAILED
+    if not path.exists() and not path.is_symlink():
+        left = sorted(folder.glob(f"{facts_step.FACTS_RUNNING_PREFIX}*")) if folder.is_dir() else []
+        if not left:
+            return None
+        data = _json_object(_read_agent_file(left[0]))
+        where = notes.clean_line(str(data.get("file", "")), 120) or "a file"
+        return f"{where}: the step did not end (it was stopped or killed before it finished)"
+    data = _json_object(_read_agent_file(path))
+    where = notes.clean_line(str(data.get("file", "")), 120) or "a file"
+    return f"{where}: {notes.clean_line(str(data.get('error', '')), 300) or 'no detail'}"
+
+
+def _json_object(text: str | None) -> dict:
+    try:
+        value = json.loads(text or "")
+    except Exception:  # noqa: BLE001 (agent-written text: a bad or deeply nested value is just no detail)
+        return {}
+    return value if isinstance(value, dict) else {}
+
+
+def _stop_for_facts(conn, company: Company, task: dict, run_id: str, failure: str, checker: bool) -> tuple[str, str]:
+    """The facts step failed: the run was stopped and its result is not used. A person looks, as the defence
+    against instructions hidden in outside text must not be lost without notice (docs/GO-LIVE.md section 5)."""
+    reason = (f"the facts step failed ({failure}); the run was stopped and its result is not used. Check that "
+              "`ach facts extract` works for this agent (docs/GO-LIVE.md section 5), then reopen the task")[:500]
+    if checker:
+        requests.checker_rejected(conn, company, task, run_id, review.UNFINISHED)
+    try:
+        board.set_state(conn, company.root, task["id"], "needs_person", reason, who="runner",
+                        expected=("reviewing",) if checker else ("taken",), run_id=run_id)
+    except board.StateConflict as exc:
+        current = board.get(conn, task["id"])
+        records.write(company.root, "note", who="runner", what=f"run ended but the task moved meanwhile: {exc}",
+                      task_id=task["id"], run_id=run_id, detail={"layer": "runner"})
+        return current["state"], current["state_reason"]
+    return "needs_person", reason
+
+
+def _copy_facts_log(company: Company, agent: str, task_id: str, run_id: str, run_dir: Path) -> None:
+    """The facts step inside a run writes no record itself (its login may not write `state/`); the runner
+    copies its log lines into `facts` records. The agent could write that file too, so only plain counts and
+    one line of text are kept, under the agent's name."""
+    path = run_dir / facts_step.FACTS_LOG
+    if not path.exists() and not path.is_symlink():
+        return
+    text = _read_agent_file(path)
+    if text is None:
+        records.write(company.root, "message", who="runner", task_id=task_id, run_id=run_id,
+                      what="the facts log of the run is a link or not a plain file: not copied")
+        return
+    for line in text.splitlines()[:MAX_FACTS_LOG_LINES]:
+        entry = _json_object(line)
+        if not entry:
+            continue
+        detail = entry.get("detail") if isinstance(entry.get("detail"), dict) else {}
+        counts = {k: v for k, v in detail.items() if k in ("facts", "dropped") and type(v) is int}
+        what = notes.clean_line(str(entry.get("what", "")), 300) or "facts"
+        records.write(company.root, "facts", who=agent, what=what, task_id=task_id, run_id=run_id,
+                      output_ref=notes.clean_line(str(entry.get("output_ref", "")), 300), detail=counts)
 
 
 def _file_result_approvals(conn, company: Company, task: dict, run_dir: Path, result: dict) -> list[str]:
