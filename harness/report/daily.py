@@ -128,9 +128,10 @@ def needs_you(company: Company, now: datetime) -> list[str]:
         for a in requests.list_pending(conn):
             state = {"pending": "waiting for an owner's answer", "approved": "approved, not performed yet",
                      "performing": "outcome unknown: check the outside system, then `ach approve resolve`"}
+            shown = requests.shown_state(a)
             note = f" ({a['refusal']})" if a.get("refusal") else ""
             lines.append(f"approval {a['id']} ({a['kind']}, task {a['task_id']}, from {a['agent']}): "
-                         f"{state.get(a['state'], a['state'])}{note}")
+                         f"{state.get(shown, shown)}{note}")
         for task in board.list_tasks(conn, states=("needs_person", "set_aside")):
             lines.append(f"task {task['id']} {task['state']} ({task['agent']}): {task['title']}: "
                          f"{task['state_reason'] or 'no reason given'}")

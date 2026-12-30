@@ -25,7 +25,7 @@ def _who(company, args) -> str:
 
 
 def _show(approval: dict) -> str:
-    line = f"{approval['id']}  {approval['state']:<10} {approval['kind']:<6} task {approval['task_id']} " \
+    line = f"{approval['id']}  {requests.shown_state(approval):<24}{approval['kind']:<6} task {approval['task_id']} " \
            f"from {approval['agent']}"
     if approval["state"] == "performing":
         line += "  (outcome unknown: check the outside system, then `ach approve resolve`)"

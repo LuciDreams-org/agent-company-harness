@@ -38,6 +38,27 @@ class TestGoLiveGuide(unittest.TestCase):
         self.assertEqual(tuple(named), GO_LIVE_CHECKS)
         self.assertEqual([row[0] for row in rows], [str(n) for n in range(1, len(rows) + 1)])
 
+    def test_the_approval_check_proves_each_claim_on_its_own(self):
+        """Approving already performs: the row must not ask for a perform after approve and read the
+        refusal as the proof that the email went out once."""
+        header, rows = table_rows(self.text, "3. Go-live checks")
+        row = next(r for r in rows if r[1].startswith("18:"))
+        command, passes = row[header.index("Command")], row[header.index("Passes when")]
+        for step in ("Step A", "Step B", "Step C"):
+            self.assertIn(step, command)
+            self.assertIn(step, passes)
+        self.assertIn("do not run perform after it", command)
+        self.assertIn("exactly one email arrives", passes)
+        self.assertIn("only an approved request is performed, once", passes)
+        self.assertIn("the first answer wins", passes)
+        self.assertIn("no second email has arrived", passes)
+
+    def test_the_guide_uses_the_waiting_state_the_commands_show(self):
+        # The refusal texts it quotes are asserted on the real commands in tests/test_approvals.py.
+        from harness.approvals import requests
+
+        self.assertIn(requests.WAITING, self.text)
+
 
 if __name__ == "__main__":
     unittest.main()

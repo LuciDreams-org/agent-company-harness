@@ -6,6 +6,7 @@ Each problem is one line. The check never changes a file.
 from __future__ import annotations
 
 import shlex
+import tempfile
 import tomllib
 from pathlib import Path
 
@@ -91,12 +92,27 @@ def check_jobs(company: Company) -> list[str]:
 def check_runs_dir(company: Company) -> list[str]:
     """A run folder must not sit under a Claude Code rules file: it would load the owners' rules (probe 2
     showed that every folder above the working folder counts)."""
-    problems = []
-    for folder in (company.runs_dir, *company.runs_dir.parents):
-        for name in RULES_FILES:
-            if (folder / name).exists():
-                problems.append(f"runs_dir: {folder / name} would load into every run; move runs_dir")
+    problems = [f"runs_dir: {found} would load into every run; move runs_dir" for found in rules_above(company.runs_dir)]
+    if problems:
+        problems.append(f'runs_dir: fix it with this line under [company] in company.toml: runs_dir = '
+                        f'"{suggest_runs_dir(company)}" (a folder outside the company folder with no rules file '
+                        f'above it; the check names any it finds)')
     return problems
+
+
+def rules_above(folder: Path) -> list[Path]:
+    return [f / name for f in (folder, *folder.parents) for name in RULES_FILES if (f / name).exists()]
+
+
+def suggest_runs_dir(company: Company) -> Path:
+    """A runs folder outside the company folder that has no rules file above it: the system temp folder
+    first, then the parent of the home folder. The last resort is a fixed name the owner creates."""
+    name = company.root.name
+    for base in (Path(tempfile.gettempdir()), Path.home().parent, Path("/srv")):
+        candidate = base / "ach-runs" / name
+        if not candidate.is_relative_to(company.root) and not rules_above(candidate):
+            return candidate
+    return Path("/srv/ach-runs") / name
 
 
 def check(root: Path, *, runs_dir: bool = True) -> list[str]:

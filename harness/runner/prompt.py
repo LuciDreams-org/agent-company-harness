@@ -51,7 +51,8 @@ def approvals_help(kinds: tuple[str, ...]) -> str:
     if not kinds:
         return "No approval kinds are enabled: do not file approval requests."
     return (f"You cannot send anything yourself. To ask an owner to send something, write a draft file in your "
-            f"working folder and list it in approval_requests. Kinds you may request: {', '.join(kinds)}. "
+            f"working folder, list it in outputs, and list it in approval_requests (a draft that is not in "
+            f"outputs is refused). Kinds you may request: {', '.join(kinds)}. "
             "An email draft is a To: line, a Subject: line, a blank line, then the body. A post draft is the post "
             "text. The owner sees the draft itself; your summary is only a label. Finish the parts that need "
             "no approval.")
@@ -59,7 +60,7 @@ def approvals_help(kinds: tuple[str, ...]) -> str:
 
 def build(company: Path, task: dict, agent: str, *, closed: list[dict], checker: bool = False,
           outputs: list[str] | None = None, approval_kinds: tuple[str, ...] = (),
-          repo: tuple[str, str] = ("", "")) -> str:
+          repo: tuple[str, str] = ("", ""), drafts: dict[str, str] | None = None) -> str:
     gen = generated_dir(company, agent)
     short_notes, shared_notes = notes_paths(company, agent)
     facts = _read(gen / "facts-index.md")
@@ -81,6 +82,9 @@ def build(company: Path, task: dict, agent: str, *, closed: list[dict], checker:
                    "because your reasons go back to the maker):"),
                   (_read(conduct_path(company, task["agent"])) if task["agent"] != agent else "") or "(none)",
                   "Output files:", json.dumps(outputs or [], indent=2)]
+        for path, digest in sorted((drafts or {}).items()):
+            parts.append(f"Draft {path} (sha256 {digest}): this text will be sent or published, exactly as it is, "
+                         "if you pass and an owner approves. Read all of it.")
         if repo[0]:
             parts += [f"Repository changed: {repo[0]}, tree {repo[1] or '(none)'}. A pass lets exactly this tree "
                       "be pushed: review the change in the repository itself (git log and git diff), not only "

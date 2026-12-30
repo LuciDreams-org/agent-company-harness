@@ -306,6 +306,8 @@ def finish_maker(conn, company: Company, task: dict, run_id: str, run_dir: Path,
                      f"check {check} had nothing to look at: a person must confirm", run_id)
     if task["needs_review"]:
         _remember_work(company, task["id"], run_dir, result)  # before the state change: the checker needs it
+        # Filed before the state change too: a checker started by another tick then always finds them.
+        _file_result_approvals(conn, company, task, run_dir, result)
         return _move(conn, company, task, "review", f"check {check} passed; waiting for the checker", run_id)
     return _move(conn, company, task, "done", f"check {check} passed", run_id)
 
@@ -318,7 +320,16 @@ def _remember_work(company: Company, task_id: str, run_dir: Path, result: dict) 
     repo = result.get("repo", "")
     # The tree is taken when the maker ends: the checker reviews that tree, and the push gate passes only it.
     tree = review.tree_hash(repo) if isinstance(repo, str) and repo else ""
-    work.write_text(json.dumps({"outputs": outputs, "repo": repo, "tree": tree}, indent=2), encoding="utf-8")
+    # Drafts the owner may later approve: named to the checker as text that will be sent, with the hash it saw.
+    drafts = {}
+    for request in result.get("approval_requests") or []:
+        name = request.get("draft") if isinstance(request, dict) else None
+        if isinstance(name, str) and requests.is_output(run_dir, name, result.get("outputs", [])):
+            path = (run_dir / name).resolve()
+            if path.is_file():
+                drafts[str(path)] = requests.draft_hash(path)
+    work.write_text(json.dumps({"outputs": outputs, "repo": repo, "tree": tree, "drafts": drafts}, indent=2),
+                    encoding="utf-8")
 
 
 def _rel(company: Company, path: Path) -> str:
@@ -349,7 +360,8 @@ def _run(conn, company: Company, task: dict, checker: bool) -> RunOutcome:
             return RunOutcome(task["id"], run_id, 0, 0.0, "needs_person", reason)
         work = json.loads(path.read_text(encoding="utf-8"))
         text = prompts.build(company.root, task, agent, closed=board.last_closed(conn, agent), checker=True,
-                             outputs=work.get("outputs", []), repo=(work.get("repo", ""), work.get("tree", "")))
+                             outputs=work.get("outputs", []), repo=(work.get("repo", ""), work.get("tree", "")),
+                             drafts=work.get("drafts", {}))
     else:
         kinds = tuple(k for k in company.approvals_enabled if not tiers.why_not_requestable(company, k))
         text = prompts.build(company.root, task, agent, closed=board.last_closed(conn, agent), approval_kinds=kinds)
@@ -386,10 +398,17 @@ def _run(conn, company: Company, task: dict, checker: bool) -> RunOutcome:
         if len(new_tasks) > MAX_NEW_TASKS:
             records.write(company.root, "message", who="runner", task_id=task["id"],
                           what=f"{len(new_tasks) - MAX_NEW_TASKS} more new tasks refused: at most {MAX_NEW_TASKS} a run")
-    wanted = result.get("approval_requests")
-    if not checker and exit_code == 0 and state in counted and isinstance(wanted, list) and wanted:
-        _file_approvals(conn, company, task, agent, run_dir, wanted)
+    # A maker's run reaches "review" only through finish_maker, which files the requests before that move.
+    if not checker and exit_code == 0 and state in counted and state != "review":
+        _file_result_approvals(conn, company, task, run_dir, result)
     return RunOutcome(task["id"], run_id, exit_code, duration, state, reason, result)
+
+
+def _file_result_approvals(conn, company: Company, task: dict, run_dir: Path, result: dict) -> None:
+    wanted = result.get("approval_requests")
+    if isinstance(wanted, list) and wanted:
+        outputs = result.get("outputs") if isinstance(result.get("outputs"), list) else []
+        _file_approvals(conn, company, task, task["agent"], run_dir, wanted, [o for o in outputs if isinstance(o, str)])
 
 
 def _copy_routing(company: Company, task_id: str, run_id: str, started: datetime) -> None:
@@ -412,10 +431,11 @@ def _remember_run(company: Company, agent: str, task_id: str, run_id: str, facts
                       what=f"run memory not saved: {type(exc).__name__}: {exc}"[:300])
 
 
-def _file_approvals(conn, company: Company, task: dict, agent: str, run_dir: Path, wanted: list) -> None:
+def _file_approvals(conn, company: Company, task: dict, agent: str, run_dir: Path, wanted: list,
+                    outputs: list[str]) -> None:
     """File the run's approval requests. A failure here is noted on the task; the run's own result stands."""
     try:
-        requests.file_requests(conn, company, task, agent, run_dir, wanted[:MAX_APPROVALS])
+        requests.file_requests(conn, company, task, agent, run_dir, wanted[:MAX_APPROVALS], outputs)
     except Exception as exc:  # noqa: BLE001 (the task's state is already set; a person reads the note)
         records.write(company.root, "message", who="runner", task_id=task["id"],
                       what=f"approval requests not filed: {type(exc).__name__}: {exc}"[:300])

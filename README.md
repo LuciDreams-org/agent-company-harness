@@ -8,7 +8,80 @@ Risky actions wait for a person. The harness is files, scripts and hooks. It has
 The limits stop mistakes, not a determined agent: agents run under the same login as the harness and have a
 shell. A company that needs a hard wall runs the agents under a separate login (`docs/GO-LIVE.md` section 5).
 
-Status: pre-release. Every part in `docs/DESIGN.md` is built and checked; no company runs it yet.
+Status: pre-release. Every part in `docs/DESIGN.md` is built and checked with stand-ins; no company runs it
+yet. A company must still bring its own:
+
+1. Chat adapter (the example posts to a file, `harness.testing.fakes:FakeChat`).
+2. Sender and poster for approved emails and posts (the example writes them to `state/outbox/`).
+3. Postgres driver, only if it wants Postgres instead of the built-in SQLite board.
+
+Adapters are named in `[adapters]` of the company table (`docs/COMPANY-TABLE.md`).
+
+## Prerequisites
+
+1. Python 3.13 (standard library only, nothing to install with pip). The checks run on 3.13; older
+   versions are not tested.
+2. Git.
+3. The `claude` command (Claude Code), logged in, for real agent runs. The quick start below needs no
+   `claude` command and makes no model call.
+
+## Quick start (no model call)
+
+This tries the example company in a scratch folder with the stub agent, a small program that stands in for
+`claude -p` and plays scripted steps. Run it from a fresh clone of this repository.
+
+Warning: without the two `export` lines below, `ach runner tick` starts real `claude -p` runs, with
+permission prompts off (`--permission-mode bypassPermissions`), as your own login.
+
+```sh
+CLONE=$PWD
+TRY=$(mktemp -d)/harbor-bikes
+cp -r examples/harbor-bikes "$TRY"
+bin/ach-install "$TRY" --into
+cd "$TRY"
+harness/bin/ach company check
+harness/bin/ach gen
+export ACH_AGENT_COMMAND='["{python}", "{harness}/testing/stub_agent.py"]'
+export ACH_STUB_PLAN="$CLONE/examples/stub-plans/quick-start.json"
+harness/bin/ach task add --agent support-inbox --kind reply-draft --title "Reply to Ada about her wheel"
+harness/bin/ach runner tick --wait
+harness/bin/ach approve list
+harness/bin/ach runner tick --wait
+harness/bin/ach approve list
+ID=$(harness/bin/ach approve list | cut -d' ' -f1)
+harness/bin/ach approve "$ID"
+cat "state/outbox/$ID.eml"
+harness/bin/ach report daily
+tail -c 400 state/outbox/chat.jsonl
+```
+
+What happens, step by step:
+
+1. `ach-install --into` copies the harness into `$TRY/harness/` and adds `state/.gitignore`. It writes
+   nothing outside that folder. The `docs/` folder is not copied: read the docs in this checkout.
+2. `company check` checks the company table, the homes, the jobs file and where runs happen. `gen` writes
+   the generated agent files.
+3. The first `runner tick` runs the support-inbox agent. It drafts a reply and files an email approval
+   request. The agent needs review, so `approve list` shows the request as `waiting for the checker`.
+4. The second `runner tick` runs the checker, which passes. Now `approve list` shows `pending`.
+5. `approve <id>` approves and performs the send once. The example sender writes the email to
+   `state/outbox/<id>.eml`.
+6. `report daily` builds the owner report and posts it through the example chat adapter, which appends to
+   `state/outbox/chat.jsonl`.
+
+Settings used above:
+
+1. `harness/bin/ach` finds its company folder by itself when it is installed in one. Elsewhere, pass
+   `--company <folder>` or set `ACH_COMPANY_DIR=<folder>`.
+2. `runner tick --wait` waits for the runs it started to end. Without `--wait`, the tick starts the runs in
+   the background and returns at once (this is how the scheduler calls it).
+3. `ACH_AGENT_COMMAND` is a JSON list that replaces `[runner] agent_command` of the company table.
+   `{python}` is the Python that runs the harness and `{harness}` is the installed harness code folder.
+4. `ACH_STUB_PLAN` names the stub agent's plan: `{"<task title>": [step, ...], "checker:<task title>":
+   [step, ...]}`. A step holds `files` (`{path: text}` written into the run folder) and `result` (the
+   `result.json` object). The full step format is at the top of `harness/testing/stub_agent.py`.
+
+## Use
 
 A company keeps its own data (its agents, rules, skills and jobs) in its own private folder and pulls this
 harness into it. Nothing company-specific belongs in this repository. The example company in `examples/` is
@@ -16,6 +89,7 @@ made up.
 
 1. Install into a company folder: `bin/ach-install <company folder>` (add `--into` for an existing
    project). It copies the harness to `<company folder>/harness/` and writes nothing outside that folder.
+   The company table is described in `docs/COMPANY-TABLE.md` of this checkout.
 2. Update later from a newer checkout: `bin/ach-update <company folder>`, then `harness/bin/ach gen` and
    `harness/bin/ach-check` from the company folder.
 3. Go live step by step, each step with its undo: `docs/GO-LIVE.md`.
@@ -26,5 +100,7 @@ made up.
    - `ACH_BROWSER=<python with Playwright> bin/ach-check --browser`: the site check against a real browser.
    - `ACH_REAL_RUNS=1 python3 -m tests.real.dry_runs`: one real dry run per example agent, nothing sent.
      A changed example role file needs 3 review rounds and a new passing dry run (`ach roles check --final`).
+
+Decisions taken where the design left a choice are in `docs/DECISIONS.md`.
 
 License: MIT. Parts are adapted from the SDD harness with its maintainer's permission: see `NOTICE`.

@@ -8,6 +8,10 @@
    is refused.
 4. An approved request is performed once by its kind's program. A draft that changed after approval is
    refused. A second perform is refused.
+5. The draft must be one of the run's outputs. A request filed by a task marked "needs review" waits for the
+   checker: it cannot be approved or performed until the checker passed the round that filed it, on the same
+   draft bytes. A checker reject withdraws the round's requests (state `denied`, review `withdrawn`, shown
+   as "withdrawn"). A task with no review mark is not held.
 """
 
 from __future__ import annotations
@@ -101,13 +105,25 @@ def _read_draft(run_dir: Path, draft_name: str) -> bytes:
         return f.read(MAX_DRAFT_BYTES + 1)
 
 
-def file_request(conn, company: Company, task: dict, agent: str, run_dir: Path, request: object) -> str:
+def is_output(run_dir: Path, draft_name: str, outputs: list[str]) -> bool:
+    """True when the draft names one of the run's outputs (the files the checker is shown)."""
+    try:
+        wanted = (run_dir / draft_name).resolve()
+        return any(isinstance(o, str) and (run_dir / o).resolve() == wanted for o in outputs)
+    except (OSError, ValueError):
+        return False
+
+
+def file_request(conn, company: Company, task: dict, agent: str, run_dir: Path, request: object,
+                 outputs: list[str]) -> str:
     """File one request from a run result. Returns a line for the task's messages."""
     if not isinstance(request, dict):
         raise ApprovalError("each approval request must be an object")
     kind, draft_name, summary = (request.get(k, "") for k in ("kind", "draft", "summary"))
     if not all(isinstance(v, str) for v in (kind, draft_name, summary)) or not kind or not draft_name:
         raise ApprovalError("an approval request needs kind and draft as text")
+    if not is_output(run_dir, draft_name, outputs):
+        raise ApprovalError(f"draft {draft_name} is not one of the run's outputs, so no checker would see it")
     reason = tiers.why_not_requestable(company, kind)
     if reason:
         raise ApprovalError(reason)
@@ -131,9 +147,12 @@ def file_request(conn, company: Company, task: dict, agent: str, run_dir: Path, 
         raise ApprovalError(f"draft {draft_name}: {problem}")
     digest = hashlib.sha256(data).hexdigest()
     # One draft, one request, in any state: a denied or failed draft is not asked again (change it instead).
-    twin = conn.execute("SELECT id, state FROM approvals WHERE kind = ? AND draft_hash = ?", (kind, digest)).fetchone()
+    # A withdrawn request does not count: the next round files its own request.
+    twin = conn.execute("SELECT * FROM approvals WHERE kind = ? AND draft_hash = ? AND review <> 'withdrawn'",
+                        (kind, digest)).fetchone()
     if twin:
-        raise ApprovalError(f"the same {kind} draft is already request {twin['id']} ({twin['state']})")
+        raise ApprovalError(f"the same {kind} draft is already request {twin['id']} ({shown_state(dict(twin))})")
+    held = bool(task["needs_review"])
 
     approval_id = board.new_id("a")
     text = post_text(company, approval_id, kind, agent, task["id"], draft, digest, summary)
@@ -144,12 +163,14 @@ def file_request(conn, company: Company, task: dict, agent: str, run_dir: Path, 
     copy.parent.mkdir(parents=True, exist_ok=True)
     copy.write_bytes(data)
     conn.execute(
-        "INSERT INTO approvals (id, task_id, agent, kind, draft_path, draft_hash, summary, requested_at) "
-        "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-        (approval_id, task["id"], agent, kind, copy.relative_to(company.root).as_posix(), digest, text, _now()),
+        "INSERT INTO approvals (id, task_id, agent, kind, draft_path, draft_hash, summary, requested_at, review, "
+        "filed_round) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        (approval_id, task["id"], agent, kind, copy.relative_to(company.root).as_posix(), digest, text, _now(),
+         "waiting" if held else "none", task["review_round"] if held else None),
     )
     records.write(company.root, "approval", who=agent, what=f"requested {kind}", task_id=task["id"],
-                  ended="pending", detail={"approval_id": approval_id, "draft_hash": digest})
+                  ended="pending", detail={"approval_id": approval_id, "draft_hash": digest,
+                                           "review": "waiting" if held else "none"})
     try:
         spec = company.adapters.get("chat", "")
         if not spec:
@@ -160,6 +181,8 @@ def file_request(conn, company: Company, task: dict, agent: str, run_dir: Path, 
                       task_id=task["id"], ended="pending", detail={"approval_id": approval_id})
         return (f"approval request {approval_id} ({kind}) filed, but the chat post failed: an owner sees it with "
                 "`ach approve list`")
+    if held:
+        return f"approval request {approval_id} ({kind}) posted; it waits for the checker before an owner can approve"
     return f"approval request {approval_id} ({kind}) posted for an owner"
 
 
@@ -172,11 +195,12 @@ def hidden_characters(text: str) -> str:
     return ", ".join(found[:5])
 
 
-def file_requests(conn, company: Company, task: dict, agent: str, run_dir: Path, requests: list) -> list[str]:
+def file_requests(conn, company: Company, task: dict, agent: str, run_dir: Path, requests: list,
+                  outputs: list[str]) -> list[str]:
     lines = []
     for request in requests:
         try:
-            lines.append(file_request(conn, company, task, agent, run_dir, request))
+            lines.append(file_request(conn, company, task, agent, run_dir, request, outputs))
         except (ApprovalError, OSError, ValueError) as exc:  # one bad request never stops the others
             lines.append(f"approval request refused: {exc}")
     for line in lines:
@@ -197,6 +221,64 @@ def list_pending(conn) -> list[dict]:
     return [dict(r) for r in rows]
 
 
+WAITING = "waiting for the checker"
+
+
+def shown_state(approval: dict) -> str:
+    """The state an owner sees: a withdrawn request is stored as denied, a held one as pending."""
+    review = approval.get("review", "none")
+    if review == "withdrawn":
+        return "withdrawn"
+    if review == "waiting" and approval["state"] == "pending":
+        return WAITING
+    return approval["state"]
+
+
+def checker_passed(conn, company: Company, task: dict, drafts: dict[str, str], run_id: str) -> list[str]:
+    """The checker passed the round: its held requests may now be approved, if their draft is a file the
+    checker was shown and that file still has the bytes the request copied. Any other is withdrawn."""
+    lines = []
+    for approval in _held(conn, task):
+        path = next((p for p, digest in drafts.items() if digest == approval["draft_hash"]), "")
+        now = draft_hash(Path(path)) if path and Path(path).is_file() and not Path(path).is_symlink() else ""
+        if now and now == approval["draft_hash"]:
+            conn.execute("UPDATE approvals SET review = 'passed' WHERE id = ? AND review = 'waiting'",
+                         (approval["id"],))
+            line = f"approval request {approval['id']}: the checker passed this draft; an owner may approve it"
+            ended = "pending"
+        else:
+            line = _withdraw(conn, approval, "the checker was not shown these exact draft bytes")
+            ended = "withdrawn"
+        records.write(company.root, "approval", who="runner", what=line, task_id=task["id"], run_id=run_id,
+                      ended=ended, detail={"approval_id": approval["id"]})
+        lines.append(line)
+    return lines
+
+
+def checker_rejected(conn, company: Company, task: dict, run_id: str) -> list[str]:
+    """The checker rejected the round: every request that round filed is withdrawn."""
+    lines = []
+    for approval in _held(conn, task):
+        line = _withdraw(conn, approval, "the checker rejected the round that filed it")
+        records.write(company.root, "approval", who="runner", what=line, task_id=task["id"], run_id=run_id,
+                      ended="withdrawn", detail={"approval_id": approval["id"]})
+        lines.append(line)
+    return lines
+
+
+def _held(conn, task: dict) -> list[dict]:
+    rows = conn.execute("SELECT * FROM approvals WHERE task_id = ? AND state = 'pending' AND review = 'waiting' "
+                        "ORDER BY requested_at, id", (task["id"],)).fetchall()
+    return [dict(r) for r in rows]
+
+
+def _withdraw(conn, approval: dict, why: str) -> str:
+    conn.execute("UPDATE approvals SET state = 'denied', review = 'withdrawn', decided_by = 'checker', "
+                 "decided_at = ?, refusal = ? WHERE id = ? AND state = 'pending' AND review = 'waiting'",
+                 (_now(), f"withdrawn: {why}"[:500], approval["id"]))
+    return f"approval request {approval['id']} withdrawn: {why}"
+
+
 def _owner_only(company: Company, who: str) -> None:
     if os.environ.get(RUN_MARKER):
         raise ApprovalError("approval commands are refused inside an agent run")
@@ -208,13 +290,21 @@ def decide(conn, company: Company, approval_id: str, *, who: str, approve: bool)
     """The first answer wins. Approving also performs the action, once."""
     _owner_only(company, who)
     state = "approved" if approve else "denied"
+    current = get(conn, approval_id)
+    if approve and current["review"] == "waiting":
+        raise ApprovalError(f"request {approval_id} is {WAITING}: it can be approved only after the checker "
+                            "passed the round that filed it")
+    if current["review"] == "withdrawn":
+        raise ApprovalError(f"request {approval_id} is withdrawn: the checker rejected the round that filed it")
+    # The review condition is in the update itself, so a checker reject between the read and the write wins.
+    review_ok = "review <> 'waiting'" if approve else "review <> 'withdrawn'"
     row = conn.execute(
         "UPDATE approvals SET state = ?, decided_by = ?, decided_at = ? WHERE id = ? AND state = 'pending' "
-        "RETURNING id", (state, who, _now(), approval_id),
+        f"AND {review_ok} RETURNING id", (state, who, _now(), approval_id),
     ).fetchone()
     if row is None:
         current = get(conn, approval_id)
-        raise ApprovalError(f"request {approval_id} is already {current['state']}: the first answer wins")
+        raise ApprovalError(f"request {approval_id} is already {shown_state(current)}: the first answer wins")
     approval = get(conn, approval_id)
     records.write(company.root, "approval", who=who, what=f"{state} {approval['kind']}", task_id=approval["task_id"],
                   ended=state, detail={"approval_id": approval_id})
@@ -224,11 +314,13 @@ def decide(conn, company: Company, approval_id: str, *, who: str, approve: bool)
 def perform(conn, company: Company, approval_id: str, *, who: str) -> dict:
     _owner_only(company, who)
     row = conn.execute(
-        "UPDATE approvals SET state = 'performing' WHERE id = ? AND state = 'approved' RETURNING id", (approval_id,),
+        "UPDATE approvals SET state = 'performing' WHERE id = ? AND state = 'approved' AND review IN ('none', 'passed') "
+        "RETURNING id", (approval_id,),
     ).fetchone()
     if row is None:
         current = get(conn, approval_id)
-        raise ApprovalError(f"request {approval_id} is {current['state']}: only an approved request is performed, once")
+        raise ApprovalError(f"request {approval_id} is {shown_state(current)}: only an approved request is performed, "
+                            "once (and only after the checker passed it, when its task needs review)")
     approval = get(conn, approval_id)
     copy = company.root / approval["draft_path"]
     try:  # checks before the program runs: a failure here proves nothing was sent

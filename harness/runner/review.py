@@ -10,6 +10,7 @@ import subprocess
 from pathlib import Path
 
 from harness import records
+from harness.approvals import requests
 from harness.board import tasks as board
 from harness.company.table import Company
 from harness.memory import notes
@@ -43,6 +44,11 @@ def tree_hash(repo: str) -> str:
 def work_file(company: Company, task_id: str) -> Path:
     """The maker's outputs kept for the checker (written before the task enters review)."""
     return company.state / "work" / f"{task_id}.json"
+
+
+def _note(company: Company, task: dict, run_id: str, lines: list[str]) -> None:
+    for line in lines:
+        records.write(company.root, "message", who="runner", what=line, task_id=task["id"], run_id=run_id)
 
 
 def _move(conn, company: Company, task: dict, state: str, reason: str, run_id: str) -> tuple[str, str]:
@@ -79,12 +85,15 @@ def finish_checker(conn, company: Company, task: dict, run_id: str, run_dir: Pat
                                "refuse it")
     reasons = [str(r).strip() for r in result.get("reasons", []) if str(r).strip()]
     if result["verdict"] == "reject" and not reasons:
+        _note(company, task, run_id, requests.checker_rejected(conn, company, task, run_id))
         return _move(conn, company, task, "needs_person", "checker rejected with no reason", run_id)
     records.write(company.root, "verdict", who="checker", what=f"{result['verdict']}: {'; '.join(reasons) or 'ok'}",
                   task_id=task["id"], run_id=run_id, ended=result["verdict"], detail=detail)
 
     if result["verdict"] == "pass":
+        _note(company, task, run_id, requests.checker_passed(conn, company, task, work.get("drafts") or {}, run_id))
         return _move(conn, company, task, "done", "checker passed", run_id)
+    _note(company, task, run_id, requests.checker_rejected(conn, company, task, run_id))
 
     round_number = task["review_round"] + 1
     for reason in reasons:

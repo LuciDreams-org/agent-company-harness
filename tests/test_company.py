@@ -1,6 +1,7 @@
 """The company table loader: the example loads; bad tables are refused with a reason."""
 
 import json
+import re
 import tempfile
 import time
 import unittest
@@ -109,6 +110,17 @@ class TestHomesAndJobs(unittest.TestCase):
         toml.write_text(toml.read_text().replace('runs_dir = "state/runs"', f'runs_dir = "{outside}"'))
         found = check.check(self.company, runs_dir=True)
         self.assertFalse(any(str(self.company) in p for p in found))
+
+    def test_a_runs_folder_problem_names_the_exact_line_that_fixes_it(self):
+        (self.company / "CLAUDE.md").write_text("# owners' own rules\n")
+        found = check.check(self.company, runs_dir=True)
+        [fix] = [p for p in found if "fix it with this line under [company]" in p]
+        suggested = Path(re.search(r'runs_dir = "([^"]+)"', fix).group(1))
+        self.assertFalse(suggested.is_relative_to(self.company))
+        self.assertEqual(check.rules_above(suggested), [])
+        toml = self.company / "company.toml"
+        toml.write_text(toml.read_text().replace('runs_dir = "state/runs"', f'runs_dir = "{suggested}"'))
+        self.assertEqual([p for p in check.check(self.company, runs_dir=True) if p.startswith("runs_dir")], [])
 
 
 class TestSize(unittest.TestCase):

@@ -1,0 +1,18 @@
+{
+  "Reply to Ada about her wheel": [
+    {
+      "files": {
+        "reply.md": "To: ada@example.com\nSubject: Your wheel is ready\n\nHello Ada,\nyour wheel is trued and ready to collect at the Old Mill shop.\n"
+      },
+      "result": {
+        "status": "done",
+        "summary": "reply drafted",
+        "outputs": ["reply.md"],
+        "approval_requests": [{"kind": "email", "draft": "reply.md", "summary": "wheel ready reply to Ada"}]
+      }
+    }
+  ],
+  "checker:Reply to Ada about her wheel": [
+    {"result": {"status": "done", "summary": "reply is correct and polite", "verdict": "pass", "reasons": []}}
+  ]
+}

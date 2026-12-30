@@ -201,6 +201,8 @@ The job `stock-sync` is a nightly script that copies stock levels into the onlin
 5. Only action kinds on the enabled list can be requested. Email is first. Every other kind is refused until its own program is tested.
 6. No answer: the request stays on the "needs you" list in the daily owner report. Nothing approves itself. The agent finishes the parts of the task that need no approval.
 7. The chat router that reads `task for <agent>: ...` also reads `approve <id>` and `deny <id>`. The first chat adapter is Slack. Other chat tools are added as adapters.
+8. The draft must be one of the run's outputs. The checker's prompt names each draft as "this text will be sent or published", with its hash.
+9. A request filed by a task marked "needs review" waits for the checker. Until the checker passes the round that filed it, the owner sees "waiting for the checker" and an approve is refused with that reason (deny still works). The checker must have seen the same bytes the request copied. When the checker rejects the round, every request that round filed is withdrawn (an end state, with a record); a later round files its own request. A task with no review mark is not held.
 
 **Table 8. Approval tiers**
 

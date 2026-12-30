@@ -23,14 +23,21 @@ EMAIL = "To: rider@example.com\nSubject: Your wheel is ready\n\nHello,\nyour whe
 
 class ApprovalTest(CompanyTest):
     def file_one(self, kind="email", draft=EMAIL, summary="tell the rider the wheel is ready", name="draft.txt",
-                 extra=None):
+                 extra=None, verdict="pass"):
+        """support-inbox needs review: the maker files the request, then the checker gives `verdict`
+        (None: no checker run yet, the request still waits for the checker)."""
         wanted = [{"kind": kind, "draft": name, "summary": summary}] + (extra or [])
+        checker = {"status": "done", "summary": "s", "verdict": verdict,
+                   "reasons": [] if verdict == "pass" else ["the reply promises a date we cannot keep"]}
         self.plan({"wheel note": [{"files": {name: draft, "reply.md": "draft written\n"},
-                                   "result": {"status": "done", "summary": "s", "outputs": ["reply.md"],
-                                              "approval_requests": wanted}}]})
+                                   "result": {"status": "done", "summary": "s", "outputs": ["reply.md", name],
+                                              "approval_requests": wanted}}],
+                   "checker:wheel note": [{"result": checker}]})
         task_id = self.ach("task", "add", "--agent", "support-inbox", "--kind", "reply-draft",
                            "--title", "wheel note").stdout.strip()
         self.ach("runner", "tick", "--wait")
+        if verdict:
+            self.ach("runner", "tick", "--wait")
         return task_id
 
     def approvals(self):
@@ -104,13 +111,26 @@ class TestFilingAndPost(ApprovalTest):
         conn = db.connect(self.company)
         try:
             task = board.get(conn, task_id)
+            names = ("soft.txt", "hard.txt", "bad\x00name")
             lines = requests.file_requests(conn, company, task, "support-inbox", run_dir,
-                                           [{"kind": "email", "draft": n, "summary": ""}
-                                            for n in ("soft.txt", "hard.txt", "bad\x00name")])
+                                           [{"kind": "email", "draft": n, "summary": ""} for n in names],
+                                           ["soft.txt", "hard.txt"])
         finally:
             conn.close()
-        self.assertEqual([line.endswith("is not a file in the run folder") for line in lines], [True] * 3)
+        self.assertEqual([line.endswith("is not a file in the run folder") for line in lines], [True, True, False])
+        self.assertIn("is not one of the run's outputs", lines[2])
         self.assertEqual(self.approvals(), [])
+
+    def test_a_draft_that_is_not_an_output_is_refused(self):
+        self.plan({"wheel note": [{"files": {"draft.txt": EMAIL, "reply.md": "x\n"}, "result": {
+            "status": "done", "summary": "s", "outputs": ["reply.md"],
+            "approval_requests": [{"kind": "email", "draft": "draft.txt", "summary": ""}]}}]})
+        task_id = self.ach("task", "add", "--agent", "content-writer", "--kind", "research",
+                           "--title", "wheel note").stdout.strip()
+        self.ach("runner", "tick", "--wait")
+        self.assertEqual(self.approvals(), [])
+        self.assertIn("is not one of the run's outputs, so no checker would see it",
+                      self.ach("task", "show", task_id).stdout)
 
     def test_oversized_posts_and_space_padding_are_refused(self):
         many = ", ".join(f"r{n}@example.com" for n in range(21))
@@ -145,7 +165,7 @@ class TestFilingAndPost(ApprovalTest):
         self.assertEqual(self.approvals(), [])
 
     def test_prompt_names_the_requestable_kinds(self):
-        self.file_one()
+        self.file_one(verdict=None)  # only the maker's prompt
         prompt = next((self.company / "state" / "runs").rglob("prompt.md")).read_text()
         self.assertIn("Kinds you may request: email, post.", prompt)
 
@@ -169,7 +189,7 @@ class TestFilingAndPost(ApprovalTest):
                            "--title", "wheel note").stdout.strip()
         self.ach("runner", "tick", "--wait")
         self.assertEqual(self.approvals(), [])
-        self.assertEqual(self.ach("task", "show", task_id).stdout.count("not a file in the run folder"), 2)
+        self.assertEqual(self.ach("task", "show", task_id).stdout.count("is not one of the run's outputs"), 2)
 
     def test_blocked_kind_is_refused_even_when_enabled_and_overridden(self):
         table = self.company / "company.toml"
@@ -183,7 +203,7 @@ class TestFilingAndPost(ApprovalTest):
 
     def test_failed_run_files_no_request(self):
         self.plan({"wheel note": [{"files": {"draft.txt": EMAIL, "reply.md": ""}, "result": {
-            "status": "done", "summary": "s", "outputs": ["reply.md"],
+            "status": "done", "summary": "s", "outputs": ["reply.md", "draft.txt"],
             "approval_requests": [{"kind": "email", "draft": "draft.txt", "summary": ""}]}}]})
         self.ach("task", "add", "--agent", "support-inbox", "--kind", "reply-draft", "--title", "wheel note")
         self.ach("runner", "tick", "--wait")  # empty reply.md: the check fails, the task goes back to open
@@ -193,7 +213,7 @@ class TestFilingAndPost(ApprovalTest):
         files = {f"d{n}.txt": EMAIL + f"note {n}\n" for n in range(5)}
         wanted = [{"kind": "email", "draft": name, "summary": ""} for name in files]
         self.plan({"wheel note": [{"files": {**files, "reply.md": "x\n"}, "result": {
-            "status": "done", "summary": "s", "outputs": ["reply.md"], "approval_requests": wanted}}]})
+            "status": "done", "summary": "s", "outputs": ["reply.md", *files], "approval_requests": wanted}}]})
         task_id = self.ach("task", "add", "--agent", "support-inbox", "--kind", "reply-draft",
                            "--title", "wheel note").stdout.strip()
         self.ach("runner", "tick", "--wait")
@@ -274,7 +294,7 @@ class TestAnswers(ApprovalTest):
         self.assertIn("performed", proc.stdout)
         self.assertTrue((self.company / "state" / "outbox" / f"{self.approval_id}.eml").is_file())
         kinds = [r["ended"] for r in read(self.company, kind="approval")]
-        self.assertEqual(kinds, ["pending", "approved", "performed"])
+        self.assertEqual(kinds, ["pending", "pending", "approved", "performed"])  # filed, checker passed, ...
 
     def test_a_failure_inside_the_program_is_outcome_unknown_not_refused(self):
         company = load(self.company)
@@ -340,6 +360,90 @@ class TestAnswers(ApprovalTest):
     def test_approve_list_shows_pending(self):
         self.assertIn(self.approval_id, self.ach("approve", "list").stdout)
         self.assertIn("Subject: Your wheel is ready", self.ach("approve", "show", self.approval_id).stdout)
+
+
+class TestApprovalWaitsForTheChecker(ApprovalTest):
+    """Round 4 items 1 and 2: an approval of a task that needs review is tied to the checker's verdict."""
+
+    def test_a_request_waits_for_the_checker_and_cannot_be_approved_or_performed(self):
+        self.file_one(verdict=None)
+        [approval] = self.approvals()
+        self.assertEqual((approval["state"], approval["review"]), ("pending", "waiting"))
+        self.assertIn("waiting for the checker", self.ach("approve", "list").stdout)
+        proc = self.ach("approve", approval["id"], check=False)
+        self.assertEqual(proc.returncode, 1)
+        self.assertIn("waiting for the checker", proc.stderr)
+        self.assertEqual(self.ach("approve", "perform", approval["id"], check=False).returncode, 1)
+        self.assertEqual(self.outbox(), ["chat.jsonl"])
+        self.ach("report", "daily", "--no-post")
+        report = next((self.company / "state" / "reports").glob("daily-*.md")).read_text()
+        self.assertIn(f"approval {approval['id']} (email", report)
+        self.assertIn("waiting for the checker", report)
+
+    def test_a_checker_reject_withdraws_the_request_and_nothing_is_sent(self):
+        task_id = self.file_one(verdict="reject")
+        [approval] = self.approvals()
+        self.assertEqual((approval["state"], approval["review"]), ("denied", "withdrawn"))
+        self.assertIn("withdrawn", self.ach("task", "show", task_id).stdout)
+        proc = self.ach("approve", approval["id"], check=False)
+        self.assertIn("withdrawn", proc.stderr)
+        self.assertNotIn(approval["id"], self.ach("approve", "list").stdout)
+        self.assertEqual(self.outbox(), ["chat.jsonl"])
+        ended = [r["ended"] for r in read(self.company, kind="approval")]
+        self.assertEqual(ended, ["pending", "withdrawn"])
+
+    def test_the_next_round_files_its_own_request_for_the_same_text(self):
+        self.file_one(verdict="reject")
+        self.plan({"wheel note": [{"files": {"draft.txt": EMAIL, "reply.md": "draft written again\n"},
+                                   "result": {"status": "done", "summary": "s", "outputs": ["reply.md", "draft.txt"],
+                                              "approval_requests": [{"kind": "email", "draft": "draft.txt",
+                                                                     "summary": ""}]}}],
+                   "checker:wheel note": [{"result": {"status": "done", "summary": "s", "verdict": "pass"}}]})
+        (self.company / "state" / "stub-steps.json").unlink()
+        self.ach("runner", "tick", "--wait")
+        self.ach("runner", "tick", "--wait")
+        first, second = self.approvals()
+        self.assertEqual(first["review"], "withdrawn")
+        self.assertEqual((second["state"], second["review"], second["filed_round"]), ("pending", "passed", 1))
+        self.ach("approve", second["id"])
+        self.assertEqual((self.company / "state" / "outbox" / f"{second['id']}.eml").read_text(), EMAIL)
+
+    def test_the_checker_prompt_names_the_draft_as_text_that_will_be_sent(self):
+        self.file_one()
+        [approval] = self.approvals()
+        prompts = [p.read_text() for p in (self.company / "state" / "runs").rglob("prompt.md")]
+        checker = [p for p in prompts if "# Work to review" in p]
+        self.assertEqual(len(checker), 1)
+        self.assertIn(f"(sha256 {approval['draft_hash']}): this text will be sent or published", checker[0])
+
+    def test_a_draft_changed_before_the_checker_pass_is_withdrawn(self):
+        self.file_one(verdict=None)
+        draft = next((self.company / "state" / "runs").rglob("draft.txt"))
+        draft.write_text(EMAIL.replace("ready", "late"))  # the checker would see other text than the copy
+        plan = json.loads(self.plan_file.read_text())
+        plan["checker:wheel note"] = [{"result": {"status": "done", "summary": "s", "verdict": "pass"}}]
+        self.plan(plan)
+        self.ach("runner", "tick", "--wait")
+        [approval] = self.approvals()
+        self.assertEqual(approval["review"], "withdrawn")
+        self.assertIn("not shown these exact draft bytes", approval["refusal"])
+
+    def test_deny_still_works_while_waiting(self):
+        self.file_one(verdict=None)
+        [approval] = self.approvals()
+        self.ach("deny", approval["id"])
+        self.assertEqual(self.approvals()[0]["state"], "denied")
+
+    def test_a_task_with_no_review_mark_is_not_held(self):
+        self.plan({"wheel note": [{"files": {"draft.txt": EMAIL, "reply.md": "x\n"}, "result": {
+            "status": "done", "summary": "s", "outputs": ["reply.md", "draft.txt"],
+            "approval_requests": [{"kind": "email", "draft": "draft.txt", "summary": ""}]}}]})
+        self.ach("task", "add", "--agent", "content-writer", "--kind", "research", "--title", "wheel note")
+        self.ach("runner", "tick", "--wait")
+        [approval] = self.approvals()
+        self.assertEqual(approval["review"], "none")
+        self.ach("approve", approval["id"])
+        self.assertEqual(self.approvals()[0]["state"], "performed")
 
 
 class TestPushGate(ApprovalTest):
