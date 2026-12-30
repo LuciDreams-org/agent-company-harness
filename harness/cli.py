@@ -29,14 +29,39 @@ class UsageError(ValueError):
 # scheduler. The commands that change things also refuse inside a run on their own. Like every limit, this
 # stops mistakes and casual attempts, not an agent that drops the marker on purpose (docs/GO-LIVE.md
 # section 5).
+RUN_HELP = ("inside a run only these work: `ach facts extract <file> [--out <file>]`, `ach task show` (your own "
+            "task) and `ach sitecheck <URL or file in your folder> --out <folder in your folder>`")
+
+
+def _in_run_folder(value: str) -> bool:
+    path = Path(value)
+    return bool(value) and not value.startswith("-") and not path.is_absolute() and ".." not in path.parts
+
+
+def run_command(argv: list[str], own_task: str) -> list[str] | None:
+    """The command line an agent run may use, in its exact shape, or None. No other option can be slipped
+    in (an argparse abbreviation such as `--comp` or `--a` included). Paths stay inside the run folder."""
+    head, rest = argv[:2], argv[2:]
+    if head == ["facts", "extract"]:
+        if (len(rest) == 1 and _in_run_folder(rest[0])) or (
+                len(rest) == 3 and rest[1] == "--out" and _in_run_folder(rest[0]) and _in_run_folder(rest[2])):
+            return argv
+        return None
+    if head == ["task", "show"] and own_task and rest in ([], [own_task]):
+        return ["task", "show", own_task]
+    if argv[:1] == ["sitecheck"] and len(argv) == 4 and argv[2] == "--out" and _in_run_folder(argv[3]):
+        page = argv[1]
+        if page.startswith(("https://", "http://")) or _in_run_folder(page):
+            return argv
+    return None
+
+
 def refused_in_run(argv: list[str]) -> str:
     if not os.environ.get("ACH_RUN_ID"):
         return ""
-    own_task = os.environ.get("ACH_TASK_ID", "")
-    if argv[:2] == ["facts", "extract"] or (own_task and argv[:3] == ["task", "show", own_task]):
+    if run_command(argv, os.environ.get("ACH_TASK_ID", "")) == argv:
         return ""
-    return (f"ach: `{' '.join(argv[:2])}` is refused inside an agent run; a run may use `ach facts extract` "
-            "and `ach task show` for its own task")
+    return f"ach: `{' '.join(argv[:2])}` is refused inside an agent run; {RUN_HELP}"
 
 
 def default_company() -> Path:

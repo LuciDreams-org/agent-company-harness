@@ -156,8 +156,10 @@ def _command(company: Company, agent: str, run_dir: Path) -> list[str]:
 # scheduler's login) stays out of the run.
 RUN_ENV_NAMES = frozenset({"PATH", "HOME", "USER", "LOGNAME", "SHELL", "LANG", "LANGUAGE", "TERM", "TZ", "TMPDIR",
                            "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "no_proxy",
-                           "SSL_CERT_FILE", "SSL_CERT_DIR", "NODE_EXTRA_CA_CERTS"})
-RUN_ENV_PREFIXES = ("LC_", "XDG_", "ANTHROPIC_", "CLAUDE_", "ACH_")
+                           "SSL_CERT_FILE", "SSL_CERT_DIR", "NODE_EXTRA_CA_CERTS",
+                           "ACH_BROWSER",  # the site check launcher (`ach sitecheck` inside a run)
+                           "ACH_STUB_PLAN"})  # the stub agent's plan, in the default check only
+RUN_ENV_PREFIXES = ("LC_", "XDG_", "ANTHROPIC_", "CLAUDE_")  # ACH_ names: only the ones above and the markers
 RUN_BIN = Path(__file__).resolve().parents[2] / "bin" / "run"  # holds the one `ach` a run may type
 
 
@@ -168,6 +170,17 @@ def run_env(company: Company, extra_env: dict[str, str] | None, markers: dict[st
     env.update(markers)
     env["PATH"] = os.pathsep.join([str(RUN_BIN), *(p for p in env.get("PATH", "").split(os.pathsep) if p)])
     return env
+
+
+def _wait_unreaped(pid: int, timeout_s: float) -> bool:
+    """Wait until the process ends, without reaping it. False when the time limit passes first."""
+    deadline = time.monotonic() + timeout_s
+    while True:
+        if os.waitid(os.P_PID, pid, os.WEXITED | os.WNOWAIT | os.WNOHANG) is not None:
+            return True
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(0.05)
 
 
 def execute(company: Company, agent: str, run_dir: Path, task_id: str, run_id: str,
@@ -186,22 +199,25 @@ def execute(company: Company, agent: str, run_dir: Path, task_id: str, run_id: s
             return 127, time.monotonic() - started
         running.mark(company.root, task_id, pid=proc.pid, run_id=run_id, agent=agent)  # an owner may stop it
         try:
-            code = proc.wait(timeout=company.run_timeout_s)
-        except subprocess.TimeoutExpired:
-            try:
-                os.killpg(proc.pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
-            proc.wait()
-            err.write(f"run stopped after {company.run_timeout_s} s\n".encode())
-            code = TIMEOUT_EXIT
-        finally:
+            timed_out = not _wait_unreaped(proc.pid, company.run_timeout_s)
             # Nothing the agent started may outlive its run (for example a loop waiting to answer its own
-            # approval request): end the whole process group on every exit.
+            # approval request): end the whole process group on every exit. The leader is not reaped yet,
+            # so its process group id cannot have gone to another process.
             try:
                 os.killpg(proc.pid, signal.SIGKILL)
             except (ProcessLookupError, PermissionError):
                 pass
+            code = proc.wait()
+            if timed_out:
+                err.write(f"run stopped after {company.run_timeout_s} s\n".encode())
+                code = TIMEOUT_EXIT
+        finally:
+            if proc.returncode is None:  # an interrupt while waiting: the run must not go on alone
+                try:
+                    os.killpg(proc.pid, signal.SIGKILL)
+                except (ProcessLookupError, PermissionError):
+                    pass
+                proc.wait()
             running.clear(company.root, task_id, run_id)
     return code, time.monotonic() - started
 

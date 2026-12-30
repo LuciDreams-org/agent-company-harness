@@ -86,9 +86,12 @@ class TestFacts(CompanyTest):
         run.mkdir(parents=True)
         mail = run / "mail.txt"
         mail.write_text("Order 7 is late.")
+        # The command line already refuses these shapes inside a run (tests/test_integrations.py
+        # TestAchReach); the facts step keeps its own check as a second layer, called directly here.
         os.environ["ACH_RUN_ID"] = ".."  # not a run id: never the parent folder
         try:
-            self.assertIn("is not a run id", self.ach("facts", "extract", str(mail), check=False).stderr)
+            with self.assertRaisesRegex(extract.FactsError, "is not a run id"):
+                extract.extract(self.co, mail)
         finally:
             del os.environ["ACH_RUN_ID"]
         os.environ["ACH_RUN_ID"] = "r-0123456789"
@@ -96,12 +99,14 @@ class TestFacts(CompanyTest):
             hidden = self.company / "memory" / "conduct" / "finance.md"
             hidden.parent.mkdir(parents=True)
             hidden.write_text("secret grading note")
-            proc = self.ach("facts", "extract", str(hidden), "--out", str(run / "x.facts.md"), check=False)
-            self.assertIn("run's own folder", proc.stderr)
-            proc = self.ach("facts", "extract", str(mail), "--out", str(self.company / "y.facts.md"), check=False)
-            self.assertIn("run's own folder", proc.stderr)
+            with self.assertRaisesRegex(extract.FactsError, "run's own folder"):
+                extract.extract(self.co, hidden, out=run / "x.facts.md")
+            with self.assertRaisesRegex(extract.FactsError, "run's own folder"):
+                extract.extract(self.co, mail, out=self.company / "y.facts.md")
+            refused = self.ach("facts", "extract", str(mail), check=False)  # absolute path: the guard
+            self.assertIn("refused inside an agent run", refused.stderr)
             queue(self.company, {"facts": ["Order 7 is late."]})
-            self.ach("facts", "extract", str(mail))
+            extract.extract(self.co, mail)
         finally:
             del os.environ["ACH_RUN_ID"]
         self.assertIn("Order 7 is late.", (run / "mail.txt.facts.md").read_text())

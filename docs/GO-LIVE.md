@@ -95,9 +95,10 @@ prompt = ["Search session memory first.", "Save state on top, evidence below."]
 ## 5. A hard wall, if the company needs one
 
 The limits stop mistakes. They do not stop an agent that sets out to go around them (design section 5).
-Inside a run, the only `ach` on the PATH is `harness/bin/run/ach`. It allows `ach facts extract` and
-`ach task show` for the run's own task, nothing else. The full command line refuses every other command
-while the run's `ACH_RUN_ID` marker is set. A run sees only an allowlisted environment (`runner.pass_env`),
+Inside a run, the only `ach` on the PATH is `harness/bin/run/ach`. It allows three commands in their exact
+shape, with every path inside the run folder: `ach facts extract`, `ach task show` for the run's own task,
+and `ach sitecheck`. The full command line refuses everything else while the run's `ACH_RUN_ID` marker is
+set. A run sees only an allowlisted environment (`runner.pass_env`),
 so the scheduler's keys stay out, and nothing it started outlives it. But every agent has Bash. A run can
 call the full command line with the marker dropped and an owner's name, or open the board database itself.
 Two proof checks also act on what the agent writes: `page-live` fetches the address the agent names, and
