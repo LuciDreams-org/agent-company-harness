@@ -5,6 +5,9 @@ A small harness for running a company with a team of AI agents on top of Claude 
 Agents take work from a task board, work inside clear limits, get checked, and report to the owners.
 Risky actions wait for a person. The harness is files, scripts and hooks. It has no server.
 
+The limits stop mistakes, not a determined agent: agents run under the same login as the harness and have a
+shell. A company that needs a hard wall runs the agents under a separate login (`docs/GO-LIVE.md` section 5).
+
 Status: pre-release. Every part in `docs/DESIGN.md` is built and checked; no company runs it yet.
 
 A company keeps its own data (its agents, rules, skills and jobs) in its own private folder and pulls this

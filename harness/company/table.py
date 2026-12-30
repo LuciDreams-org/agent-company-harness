@@ -109,6 +109,7 @@ class Company:
     run_timeout_s: int
     desktop_width: int
     phone_width: int
+    pass_env: tuple[str, ...] = ()  # extra environment names a run may see (for example a model login)
     raw: dict = field(repr=False, default_factory=dict)
 
     @property
@@ -310,6 +311,10 @@ def load(root: Path) -> Company:
     test_command = runner.get("test_command", [])
     if not isinstance(test_command, list) or not all(isinstance(p, str) for p in test_command):
         raise CompanyError("[runner] test_command must be a list of strings")
+    pass_env = _strs(runner, "pass_env", "[runner]")
+    bad_env = [n for n in pass_env if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", n) or n.startswith("ACH_")]
+    if bad_env:
+        raise CompanyError(f"[runner] pass_env: not a plain environment name, or an ACH_ name: {bad_env}")
     skill_loop = info.get("skill_loop", True)
     if not isinstance(skill_loop, bool):
         raise CompanyError("[company]: skill_loop must be true or false")
@@ -336,5 +341,6 @@ def load(root: Path) -> Company:
         run_timeout_s=run_timeout,
         desktop_width=_int(site.get("desktop_width", 1280), "[site_check] desktop_width"),
         phone_width=_int(site.get("phone_width", 390), "[site_check] phone_width"),
+        pass_env=pass_env,
         raw=raw,
     )

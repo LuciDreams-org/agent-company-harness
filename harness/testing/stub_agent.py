@@ -19,6 +19,8 @@ A step may hold:
     env       true: write the run's environment to env-seen.json in the run folder
     append    {path relative to the company folder: text} appended during the run (a router ledger);
               `{now}` in the text becomes the current UTC time
+    background  {"seconds": s, "file": path relative to the company folder}: start a child that writes
+              the file after s seconds (it must die with the run)
 
 The step counter per key lives in <company>/state/stub-steps.json. The last step repeats.
 """
@@ -29,6 +31,7 @@ import json
 import os
 import re
 import sqlite3
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -84,6 +87,12 @@ def main() -> int:
         now = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
         with (company / rel).open("a", encoding="utf-8") as handle:
             handle.write(text.replace("{now}", now))
+    if step.get("background"):  # a child that tries to write after the run ended
+        seconds, rel = float(step["background"]["seconds"]), str(step["background"]["file"])
+        target = company / rel
+        subprocess.Popen([sys.executable, "-c", f"import pathlib, time; time.sleep({seconds}); "
+                          f"pathlib.Path({str(target)!r}).write_text('late')"],
+                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     if step.get("sleep"):
         time.sleep(float(step["sleep"]))
     if step.get("board_state"):  # a person moves the task while the run is going

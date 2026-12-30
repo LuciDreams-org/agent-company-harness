@@ -1,0 +1,46 @@
+#!/usr/bin/env python3
+"""The only `ach` an agent run finds on its PATH (the runner puts this folder first).
+
+It allows exactly two commands and nothing else, whatever the environment says:
+
+1. `ach facts extract <file>`: the facts step for outside text (both files stay in the run folder).
+2. `ach task show [<task id>]`: the run's own task only (`ACH_TASK_ID`).
+
+Like every limit inside a run, it stops mistakes and casual attempts, not an agent that sets out to go around
+it with Bash (docs/GO-LIVE.md section 5).
+"""
+
+import os
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+sys.dont_write_bytecode = True
+
+
+def allowed(argv: list[str], own_task: str) -> list[str] | None:
+    """The command line to run, or None when it is refused."""
+    if "--as" in argv or any(a.startswith(("--as=", "--company")) for a in argv):
+        return None
+    if argv[:2] == ["facts", "extract"]:
+        return argv
+    if argv[:2] == ["task", "show"] and own_task and argv[2:] in ([], [own_task]):
+        return ["task", "show", own_task]
+    return None
+
+
+def main() -> int:
+    own_task = os.environ.get("ACH_TASK_ID", "")
+    run_id = os.environ.get("ACH_RUN_ID", "")
+    command = allowed(sys.argv[1:], own_task) if run_id else None
+    if command is None:
+        print("ach (inside a run): allowed are `ach facts extract <file>` and `ach task show` (your own task)",
+              file=sys.stderr)
+        return 1
+    from harness.cli import main as ach_main
+
+    return ach_main(command)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

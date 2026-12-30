@@ -68,8 +68,9 @@ One block per connected service (an MCP server).
 | 2 | `approvals.tiers` | Optional table `kind = tier` that changes the default tier list (`harness/approvals/tiers.py`). A kind blocked in the default list (tier 3: `money-out`, `delete-backup`) stays blocked; there is no bypass. |
 | 3 | `adapters.*` | `module:attribute` of each adapter: `chat` (`post(company_root, text)`), `sender` (`send(company_root, approval_id, to, subject, body)`), `poster` (`post(company_root, approval_id, text)` returning a post id, and `post_loads(post_id)`), `model` (`ask(company_root, prompt)` returning text; see section 7), and one program per enabled kind (`perform(company, approval, draft_text)`). |
 | 4 | `runner.agent_command` | The command that starts one run. Placeholders: `{agent}`, `{mcp_config}`, `{run_dir}`, `{prompt_file}`, `{company}`, `{python}`, `{harness}`. The prompt arrives on standard input. |
-| 5 | `runner.test_command` | The command the `dev-task` check runs. |
-| 6 | `site_check.desktop_width`, `site_check.phone_width` | Screenshot widths. The browser launcher comes from the `ACH_BROWSER` environment variable. |
+| 5 | `runner.test_command` | The command the `dev-task` check runs. It runs in the repository the agent names, with the runner's own environment: keep it to the company's own repositories (see `docs/GO-LIVE.md` section 5). |
+| 6 | `runner.pass_env` | Extra environment names a run may see, for example a model login such as `AWS_PROFILE`. By default a run sees only basic names (`PATH`, `HOME`, `LANG`, locale, proxy and certificate names), names starting with `ANTHROPIC_`, `CLAUDE_`, `XDG_` or `ACH_`, and the integrations' env. The keys of the sender, the poster and every other program stay out of the run. `ACH_` names cannot be listed. |
+| 7 | `site_check.desktop_width`, `site_check.phone_width` | Screenshot widths. The browser launcher comes from the `ACH_BROWSER` environment variable. |
 
 **Approval requests.** A run result may list `approval_requests`: `{kind, draft, summary}`, at most 3 a
 run, filed only when the run's work counted. `draft` is a file in the run folder. An email draft is `To:`

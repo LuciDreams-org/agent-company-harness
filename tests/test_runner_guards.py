@@ -1,6 +1,7 @@
 """Regression tests for runner bugs found in the wave 1 review (docs/BUG-CATALOG.md rows 1 to 8)."""
 
 import json
+import time
 import unittest
 
 from harness.board import db
@@ -51,6 +52,14 @@ class TestRunnerErrors(RunnerGuardTest):
         task = self.task(task_id)
         self.assertEqual(task["state"], "open")
         self.assertIn(f"exit code {run.TIMEOUT_EXIT}", task["state_reason"])
+
+    def test_nothing_the_agent_started_outlives_its_run(self):
+        self.plan({"leave a loop": [dict(done_step(), background={"seconds": 1.5, "file": "late.txt"})]})
+        task_id = self.add("leave a loop")
+        tick.tick(self.company, wait=True)
+        self.assertEqual(self.task(task_id)["state"], "done")
+        time.sleep(2.5)
+        self.assertFalse((self.company / "late.txt").exists())
 
 
 class TestOutputsStayInside(RunnerGuardTest):

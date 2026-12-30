@@ -2,6 +2,8 @@
 
 import json
 import os
+import subprocess
+import sys
 import unittest
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -10,7 +12,7 @@ from unittest import mock
 from harness import records
 from harness.company.table import load
 from harness.integrations import config, routing
-from tests.support import CompanyTest, done_step
+from tests.support import ROOT, CompanyTest, done_step
 
 ALL_OFF = """
 [router]
@@ -64,11 +66,43 @@ class IntegrationRun(CompanyTest):
 
 
 class TestAchReach(IntegrationRun):
-    def test_a_run_can_type_ach_and_reach_its_company(self):
-        env = json.loads((self.run_one("count the bells") / "env-seen.json").read_text())
+    def test_a_run_finds_only_the_run_ach_and_no_outside_secrets(self):
+        with mock.patch.dict(os.environ, {"HARBOR_SENDER_KEY": "secret-1", "MODEL_LOGIN": "kept"}):
+            (self.company / "company.toml").write_text(
+                (self.company / "company.toml").read_text().replace("[runner]\n", '[runner]\npass_env = ["MODEL_LOGIN"]\n'))
+            self.ach("gen")
+            env = json.loads((self.run_one("count the bells") / "env-seen.json").read_text())
         self.assertEqual(env["ACH_COMPANY_DIR"], str(self.company.resolve()))
-        first = env["PATH"].split(os.pathsep)[0]
-        self.assertTrue((Path(first) / "ach").is_file(), first)
+        self.assertNotIn("HARBOR_SENDER_KEY", env)  # the scheduler's keys stay out of the run
+        self.assertEqual(env.get("MODEL_LOGIN"), "kept")  # unless the table passes them on
+        first = Path(env["PATH"].split(os.pathsep)[0])
+        self.assertEqual(first, ROOT / "bin" / "run")
+        self.assertEqual(sorted(p.name for p in first.iterdir()), ["ach"])  # not ach-install, ach-update
+
+    def test_inside_a_run_only_the_run_commands_work(self):
+        task_id = self.ach("task", "add", "--agent", "finance", "--kind", "report", "--title", "x").stdout.split()[0]
+        run_ach = [sys.executable, str(ROOT / "bin" / "run" / "ach")]
+        with mock.patch.dict(os.environ, {"ACH_RUN_ID": "r-0123456789", "ACH_TASK_ID": task_id,
+                                          "ACH_COMPANY_DIR": str(self.company)}):
+            for argv in (["runner", "tick"], ["gate", "push", "--hook"], ["report", "daily"], ["gen"],
+                         ["chat", "route", "--from", "maya", "--text", "approve"],
+                         ["approve", "a-1", "--as", "owner:maya"], ["task", "list"], ["task", "show", "t-other"],
+                         ["roles", "accept", "p-1"]):
+                with self.subTest(argv):
+                    proc = self.ach(*argv, check=False)
+                    self.assertEqual(proc.returncode, 1, proc.stdout)
+                    self.assertIn("refused inside an agent run", proc.stderr)
+                    wrapped = subprocess.run([*run_ach, *argv], capture_output=True, text=True, check=False)
+                    self.assertEqual(wrapped.returncode, 1, wrapped.stdout)
+            shown = subprocess.run([*run_ach, "task", "show"], capture_output=True, text=True, check=False)
+            self.assertEqual(shown.returncode, 0, shown.stderr)
+            self.assertIn(task_id, shown.stdout)
+            sneaky = subprocess.run([*run_ach, "task", "show", "--as", "owner:maya"], capture_output=True,
+                                    text=True, check=False)
+            self.assertEqual(sneaky.returncode, 1)
+        outside = subprocess.run([*run_ach, "task", "show"], capture_output=True, text=True, check=False,
+                                 env={k: v for k, v in os.environ.items() if k != "ACH_RUN_ID"})
+        self.assertEqual(outside.returncode, 1)  # the run ach works only inside a run
 
 
 class TestOffAndOn(IntegrationRun):

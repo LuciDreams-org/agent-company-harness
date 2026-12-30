@@ -151,15 +151,29 @@ def _command(company: Company, agent: str, run_dir: Path) -> list[str]:
     return [part.format(**values) for part in company.agent_command]
 
 
+# The environment a run sees: these names and prefixes from the runner's own environment, plus the table's
+# `[runner] pass_env` names, plus the integrations' env. Everything else (sender, poster and API keys of the
+# scheduler's login) stays out of the run.
+RUN_ENV_NAMES = frozenset({"PATH", "HOME", "USER", "LOGNAME", "SHELL", "LANG", "LANGUAGE", "TERM", "TZ", "TMPDIR",
+                           "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "no_proxy",
+                           "SSL_CERT_FILE", "SSL_CERT_DIR", "NODE_EXTRA_CA_CERTS"})
+RUN_ENV_PREFIXES = ("LC_", "XDG_", "ANTHROPIC_", "CLAUDE_", "ACH_")
+RUN_BIN = Path(__file__).resolve().parents[2] / "bin" / "run"  # holds the one `ach` a run may type
+
+
+def run_env(company: Company, extra_env: dict[str, str] | None, markers: dict[str, str]) -> dict[str, str]:
+    env = {k: v for k, v in os.environ.items()
+           if k in RUN_ENV_NAMES or k.startswith(RUN_ENV_PREFIXES) or k in company.pass_env}
+    env.update(extra_env or {})  # from the integrations that are on; the run's own markers below win
+    env.update(markers)
+    env["PATH"] = os.pathsep.join([str(RUN_BIN), *(p for p in env.get("PATH", "").split(os.pathsep) if p)])
+    return env
+
+
 def execute(company: Company, agent: str, run_dir: Path, task_id: str, run_id: str,
             extra_env: dict[str, str] | None = None) -> tuple[int, float]:
-    env = dict(os.environ)
-    env.update(extra_env or {})  # from the integrations that are on; the run's own markers below win
-    env.update({"ACH_RUN_ID": run_id, "ACH_TASK_ID": task_id, "ACH_AGENT": agent,
-                "ACH_COMPANY": str(company.root), "ACH_COMPANY_DIR": str(company.root)})
-    # The agent can type `ach ...` (for example `ach facts extract`) and reach this company.
-    harness_bin = str(Path(__file__).resolve().parents[2] / "bin")
-    env["PATH"] = os.pathsep.join([harness_bin, *(p for p in env.get("PATH", "").split(os.pathsep) if p)])
+    env = run_env(company, extra_env, {"ACH_RUN_ID": run_id, "ACH_TASK_ID": task_id, "ACH_AGENT": agent,
+                                       "ACH_COMPANY": str(company.root), "ACH_COMPANY_DIR": str(company.root)})
     started = time.monotonic()
     with (run_dir / "prompt.md").open("rb") as stdin, (run_dir / "transcript.jsonl").open("wb") as out, \
             (run_dir / "stderr.txt").open("wb") as err:
@@ -182,6 +196,12 @@ def execute(company: Company, agent: str, run_dir: Path, task_id: str, run_id: s
             err.write(f"run stopped after {company.run_timeout_s} s\n".encode())
             code = TIMEOUT_EXIT
         finally:
+            # Nothing the agent started may outlive its run (for example a loop waiting to answer its own
+            # approval request): end the whole process group on every exit.
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except (ProcessLookupError, PermissionError):
+                pass
             running.clear(company.root, task_id, run_id)
     return code, time.monotonic() - started
 

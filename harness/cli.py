@@ -23,6 +23,22 @@ class UsageError(ValueError):
     """A command line that cannot be run."""
 
 
+# Inside an agent run (the runner's ACH_RUN_ID marker) only `facts extract` and `task show <its own task>`
+# work; bin/run/ach, the one `ach` on a run's PATH, allows the same two. Everything else (approvals, the
+# runner, the push gate, chat, reports, notes, skills, the board, generating) is for the owners and the
+# scheduler. The commands that change things also refuse inside a run on their own. Like every limit, this
+# stops mistakes and casual attempts, not an agent that drops the marker on purpose (docs/GO-LIVE.md
+# section 5).
+def refused_in_run(argv: list[str]) -> str:
+    if not os.environ.get("ACH_RUN_ID"):
+        return ""
+    own_task = os.environ.get("ACH_TASK_ID", "")
+    if argv[:2] == ["facts", "extract"] or (own_task and argv[:3] == ["task", "show", own_task]):
+        return ""
+    return (f"ach: `{' '.join(argv[:2])}` is refused inside an agent run; a run may use `ach facts extract` "
+            "and `ach task show` for its own task")
+
+
 def default_company() -> Path:
     """--company, else ACH_COMPANY_DIR, else the folder that holds an installed `harness/`."""
     if os.environ.get("ACH_COMPANY_DIR"):
@@ -59,6 +75,10 @@ def main(argv: list[str] | None = None) -> int:
         print(f"ach: unknown command: {argv[0] if argv else '(none)'}", file=sys.stderr)
         parser.print_usage(sys.stderr)
         return 2
+    refusal = refused_in_run(argv)
+    if refusal:
+        print(refusal, file=sys.stderr)
+        return 1
     args = parser.parse_args(argv)
     if not hasattr(args, "func"):
         parser.parse_args([argv[0], "--help"])

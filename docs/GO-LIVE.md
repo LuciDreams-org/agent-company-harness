@@ -95,8 +95,14 @@ prompt = ["Search session memory first.", "Save state on top, evidence below."]
 ## 5. A hard wall, if the company needs one
 
 The limits stop mistakes. They do not stop an agent that sets out to go around them (design section 5).
-Every agent has Bash. A run can drop the `ACH_RUN_ID` marker and type an owner's name to use
-`ach notes`, `ach skills` or the approval commands (question 24 (m)). A company that needs a wall adds one:
+Inside a run, the only `ach` on the PATH is `harness/bin/run/ach`. It allows `ach facts extract` and
+`ach task show` for the run's own task, nothing else. The full command line refuses every other command
+while the run's `ACH_RUN_ID` marker is set. A run sees only an allowlisted environment (`runner.pass_env`),
+so the scheduler's keys stay out, and nothing it started outlives it. But every agent has Bash. A run can
+call the full command line with the marker dropped and an owner's name, or open the board database itself.
+Two proof checks also act on what the agent writes: `page-live` fetches the address the agent names, and
+`dev-task` runs `runner.test_command` in the repository the agent names. A company that needs a wall adds
+one:
 
 1. Run the scheduler's runner job under a separate login. Give that login no read access to the keys the
    sender, the poster and the kind programs use, and no write access to `state/`, `adapters/` and
@@ -108,6 +114,13 @@ Every agent has Bash. A run can drop the `ACH_RUN_ID` marker and type an owner's
    the company's `state/`. A rules file above the company folder loads into them too (question 24 (p)). Such
    a call has no tools, so the file can only colour an answer the script checks anyway. To avoid even that,
    keep the company folder outside any folder with a rules file.
+5. Start the agent runs themselves under a third login, which cannot write `state/` at all (the runner
+   writes the board and the records; the run only writes its own run folder). `runner.agent_command` can
+   begin with the command that switches login. Then a run cannot mark its own approval request approved
+   in the board database.
+6. Point `runner.test_command` at a script that refuses any repository outside the company's own list, and
+   runs the tests under the agent login, so the `dev-task` check never runs agent-written code with the
+   runner's keys. Leave the `page-live` check off agents whose pages are not public.
 
 ## 6. Updates
 
