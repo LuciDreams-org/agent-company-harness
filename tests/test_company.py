@@ -93,7 +93,7 @@ class TestHomesAndJobs(unittest.TestCase):
 
     def test_every_example_job_command_exists(self):
         jobs = check.load_jobs(load(self.company))
-        self.assertEqual(len(jobs), 17)
+        self.assertEqual(len(jobs), 18)  # 17, and the daily trust score (round 9)
         (self.company / "scripts" / "stock-sync.sh").unlink()
         self.assertTrue(any("scripts/stock-sync.sh" in p for p in self.problems()))
 
@@ -111,6 +111,7 @@ class TestHomesAndJobs(unittest.TestCase):
         commands = {cmd for _, cmd in harness_jobs["blank"]}
         self.assertIn("harness/bin/ach skills drafts", commands)
         self.assertIn("harness/bin/ach notes archive --days 90", commands)
+        self.assertIn("harness/bin/ach scores trust", commands)
         parser, _ = build_parser()
         for cmd in commands:
             parser.parse_args(cmd.split()[1:])  # every job command is a real command line

@@ -1,0 +1,17 @@
+# Model prices, for runs and model calls whose program reports no cost (`claude -p` reports one, so this
+# table is for other model programs and company model adapters). Dollars per million tokens.
+#
+# One [[price]] row per model and start date. A row is in force from its `from` date until the next row of
+# the same model, so an old run keeps the price of its day. Never change a row: add a new one.
+#
+#   [[price]]
+#   model = "<model name exactly as the transcript names it>"
+#   from = "YYYY-MM-DD"
+#   in = 0.0            # tokens in (not cached)
+#   out = 0.0           # tokens out
+#   cache_read = 0.0    # cached tokens read
+#   cache_write = 0.0   # tokens written to the cache
+#
+# The harness ships no rows: prices change and differ by contract, and a wrong price is worse than none. A
+# company puts the prices it pays in its own `prices.toml` (same format, next to company.toml). A model with
+# no row on the day of the call shows its tokens and the cost "unknown", never a guess.

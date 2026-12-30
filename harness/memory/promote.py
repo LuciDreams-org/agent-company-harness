@@ -100,7 +100,7 @@ def run(company: Company, *, days: int = 7, who: str = "job:weekly-promote", now
     skills = set(notes.skill_folders(company))
     lines = "\n".join(f"{c.note.id} | {c.agent} | {c.note.source} | {c.note.date} | {c.note.text}" for c in found)
     prompt = PROMPT.format(skills=", ".join(sorted(skills)) or "(none)", limit=MAX_PROMOTIONS, lines=lines)
-    answer = model.ask_json(company.root, dict(company.adapters), prompt)
+    answer = model.ask_json(company.root, dict(company.adapters), prompt, who="job:notes-promote")
     moves = answer.get("promote", [])
     if not isinstance(moves, list):
         raise model.ModelError("promote must be a list")

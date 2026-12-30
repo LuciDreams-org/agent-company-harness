@@ -4,6 +4,23 @@ One section per version, newest first. `bin/ach-update` prints the "Must do" lin
 installed one, up to the new one. The version in `harness/VERSION` goes up with every pushed change that a
 company must act on.
 
+## 0.6.0 (2026-12-30)
+
+Changed:
+- Cost: every run end, the harness's own model calls and the facts step keep the model, tokens, turns and the reported cost (`run_end`, `model_call` and `facts` records). `ach cost` shows cost per agent and per day; each figure is marked reported, worked out (from a dated price table) or unknown (tokens only).
+- Trust score per agent, worked out once a day from the records by the new job `ach scores trust` (start 50, at most 4.5 a day, reasons kept). `ach scores show` lists scores, 7-day change and reasons. Weights are data; a company may change them in `scores.toml`.
+- `ach notes correct` takes `--agent` and `--again <note id or role>`: an owner correcting an agent on a matter it already held is the strongest drain of its trust score.
+- Brief quality: a task one agent files for another gets a `brief_score` (a new board column, added on first open), and each helper brief is scored; `ach scores briefs` shows the lowest. Run quality per agent per day: `ach scores quality`. All marked "worked out by rule, not judged".
+- `ach page` writes the owner page, `state/page/index.html` (mode 600): one self-contained file that loads nothing from outside and changes nothing.
+- The daily report has 10 parts (new: cost, trust scores that fell), writes the owner page, and ends with a line saying where it is.
+- Scores are information only: no score changes what an agent may do, its tier, or what needs approval.
+
+Must do:
+- Add the new `trust-score` job of `examples/blank/jobs.toml` (`harness/bin/ach scores trust`, daily, before the daily report) to your `jobs.toml` and to your scheduler.
+- If your model program reports no cost, put the prices you pay in `prices.toml` next to `company.toml` (format in `harness/cost/prices.toml`). Until then those figures show "unknown".
+- Read `docs/GO-LIVE.md` step 10: only the owners may read `state/page/`; an agent login must not reach it.
+- A company model adapter may set `last_usage` (a dict with `model`, `tokens_in`, `tokens_out`, `cached_tokens`, `turns`, `cost_usd`) after each call so its cost is counted; without it, its calls show no cost.
+
 ## 0.5.0 (2026-12-30)
 
 Changed:

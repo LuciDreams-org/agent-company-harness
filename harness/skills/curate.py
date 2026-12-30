@@ -50,7 +50,8 @@ def run(company: Company, *, days: int = 30, now: datetime | None = None) -> lis
         return ["no skills"]
     blocks = [f"## {n}\nDescription: {descs.get(n, '')}\nUses: {uses.get(n, 0)}\n"
               f"{(folders[n] / 'SKILL.md').read_text(encoding='utf-8')[:HEAD_CHARS]}" for n in names]
-    answer = model.ask_json(company.root, dict(company.adapters), PROMPT.format(days=days, skills="\n\n".join(blocks)))
+    answer = model.ask_json(company.root, dict(company.adapters), PROMPT.format(days=days, skills="\n\n".join(blocks)),
+                            who="job:skills-curate")
     scored = {}
     for item in answer.get("skills", []) if isinstance(answer.get("skills"), list) else []:
         if isinstance(item, dict) and item.get("skill") in folders and item["skill"] not in scored:

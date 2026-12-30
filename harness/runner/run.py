@@ -19,7 +19,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 
-from harness import proofs, records
+from harness import cost, proofs, records
 from harness.approvals import requests, tiers
 from harness.board import actions, db, running
 from harness.board import tasks as board
@@ -32,6 +32,7 @@ from harness.integrations import routing
 from harness.memory import failures, notes
 from harness.runner import prompt as prompts
 from harness.runner import review, transcript
+from harness.scores import brief as scores_brief
 from harness.skills import usage
 
 CHECKER = "checker"
@@ -418,7 +419,11 @@ def _run(conn, company: Company, task: dict, checker: bool) -> RunOutcome:
     facts = transcript.parse(run_dir / "transcript.jsonl")
     records.write(company.root, "run_end", who=agent, what=f"run of {task['id']}", task_id=task["id"],
                   run_id=run_id, input_ref=_rel(company, run_dir / "prompt.md"), output_ref=_rel(company, run_dir),
-                  tools_used=facts.tools_used, ended=exit_code, duration_s=duration)
+                  tools_used=facts.tools_used, ended=exit_code, duration_s=duration,
+                  detail={"usage": facts.usage} if facts.usage else None)
+    for brief in facts.helper_briefs:  # a brief a helper got: scored by rule, information only
+        scores_brief.record(company.root, brief["prompt"], who="runner", task_id=task["id"], run_id=run_id,
+                            kind="helper", by=agent, to=brief["helper"])
     for failed in facts.failed_calls:
         records.write(company.root, "tool_failure", who=agent, what=f"{failed['tool']} failed: {failed['error']}",
                       task_id=task["id"], run_id=run_id, detail=failed)
@@ -538,7 +543,10 @@ def _copy_facts_log(company: Company, agent: str, task_id: str, run_id: str, run
         if not entry:
             continue
         detail = entry.get("detail") if isinstance(entry.get("detail"), dict) else {}
-        counts = {k: v for k, v in detail.items() if k in ("facts", "dropped") and type(v) is int}
+        counts: dict = {k: v for k, v in detail.items() if k in ("facts", "dropped") and type(v) is int}
+        spent = cost.clean(detail.get("usage"))  # from a file the agent can write: information only
+        if spent:
+            counts["usage"] = spent
         what = notes.clean_line(str(entry.get("what", "")), 300) or "facts"
         records.write(company.root, "facts", who=agent, what=what, task_id=task_id, run_id=run_id,
                       output_ref=notes.clean_line(str(entry.get("output_ref", "")), 300), detail=counts)

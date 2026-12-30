@@ -10,8 +10,13 @@
 | 6 | Routing decisions and savings | `routing` records (written when the router is on) |
 | 7 | Every update that failed its check | `skill_update` records with check `fail` |
 | 8 | Every approval request refused at filing or withdrawn, with its task and reason | `approval` records ended `refused` or `withdrawn` |
+| 9 | Cost per agent, the total, and the three most costly tasks; each figure marked reported, worked out or unknown | `run_end`, `model_call` and `facts` records with usage (`harness/cost`) |
+| 10 | Agents whose trust score fell, with the reason lines (worked out by rule, information only) | `score` records of type `trust` |
 
-**Window.** Parts 2, 3, 5, 6, 7 and 8 hold every record after the last delivered report, counted by place in
+The report ends with one line saying where the owner page is (`ach page`); the report writes the page first.
+A page that cannot be written is said on that line and does not stop the report.
+
+**Window.** Parts 2, 3, 5, 6, 7, 8, 9 and 10 hold every record after the last delivered report, counted by place in
 the record files (file and line), so records made in the same second as a report are neither lost nor
 shown twice. The first report holds the last 24 hours. Parts 1 and 4 are the state now.
 
@@ -38,7 +43,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
-from harness import records
+from harness import cost, records
 from harness.approvals import requests
 from harness.board import db
 from harness.board import tasks as board
@@ -54,7 +59,9 @@ LINE_CHARS = 300
 NOTE_LAYERS = ("log", "short", "shared", "skill", "conduct")
 WHO = "job:daily-report"
 TITLES = ("Needs you", "Failed jobs", "Runs", "Changed agent and skill files", "New notes and skill updates",
-          "Routing", "Updates that failed their check", "Approval requests refused or withdrawn")
+          "Routing", "Updates that failed their check", "Approval requests refused or withdrawn", "Cost",
+          "Trust scores that fell")
+TOP_TASKS = 3
 
 
 def plain(line: str) -> str:
@@ -240,6 +247,42 @@ def refused_requests(found: list[dict]) -> list[str]:
     return lines
 
 
+def costs(company: Company, found: list[dict]) -> list[str]:
+    """Cost per agent in the window, the total, and the most costly tasks. Each figure is marked reported
+    (by the model program), worked out (from the price table) or unknown (tokens only)."""
+    items = cost.entries(found, cost.prices(company.root))
+    if not items:
+        return ["no cost recorded in this window"]
+    groups: dict[str, list[dict]] = {}
+    for item in items:
+        groups.setdefault(item["who"], []).append(item)
+    lines = [cost.line(who, group) for who, group in sorted(groups.items())]
+    lines.append(cost.line("Total", items))
+    per_task: dict[str, list[dict]] = {}
+    for item in items:
+        if item["task_id"]:
+            per_task.setdefault(item["task_id"], []).append(item)
+    ranked = sorted(per_task.items(), key=lambda kv: -cost.summed(kv[1])[0])[:TOP_TASKS]
+    for number, (task_id, group) in enumerate(ranked, start=1):
+        lines.append(f"most costly task {number}: {cost.line(f'{task_id} ({group[0]['who']})', group)}")
+    return lines
+
+
+def trust_fell(found: list[dict]) -> list[str]:
+    """Agents whose trust score fell, with the reason lines (worked out by rule, information only)."""
+    lines = []
+    for r in _of(found, "score"):
+        detail = r.get("detail") or {}
+        change = detail.get("change")
+        if detail.get("type") == "trust" and isinstance(change, (int, float)) and change < 0:
+            lines.append(f"{detail.get('agent', '?')} {detail.get('day', '')}: {detail.get('score')} ({change:+.2f}): "
+                         + "; ".join(str(x) for x in detail.get("reasons") or []))
+    if lines:
+        lines.append("trust scores are worked out by rule, not judged; information only, they change nothing an "
+                     "agent may do")
+    return lines
+
+
 @dataclass
 class Report:
     head: str
@@ -247,6 +290,7 @@ class Report:
     broken: list[str]
     window: Window
     files: dict[str, str]  # the snapshot to save when the report is delivered
+    footer: str = ""  # the last line: where the owner page is
 
     def text(self, max_lines: int = MAX_LINES, tail: str = "") -> str:
         out = [self.head, ""]
@@ -256,6 +300,8 @@ class Report:
             if len(lines) > max_lines:
                 out.append(f"{len(lines) - max_lines} more lines not shown{tail}")
             out.append("")
+        if self.footer:
+            out.append(self.footer)
         return "\n".join(out)
 
 
@@ -274,7 +320,7 @@ def build(company: Company, now: datetime | None = None) -> Report:
     makers: list[Callable[[], list[str]]] = [
         lambda: needs_you(company, now), lambda: failed_jobs(win.found), lambda: runs(win.found), changes,
         lambda: notes_and_updates(win.found), lambda: routing(win.found), lambda: failed_checks(win.found),
-        lambda: refused_requests(win.found)]
+        lambda: refused_requests(win.found), lambda: costs(company, win.found), lambda: trust_fell(win.found)]
     parts, broken = [], []
     for title, make in zip(TITLES, makers, strict=True):
         try:
@@ -310,7 +356,16 @@ def run(company: Company, *, now: datetime | None = None, post: bool = True) -> 
 
 
 def _run(company: Company, now: datetime, post: bool) -> tuple[list[str], int]:
+    # Imported here: the page reads this module's part 1.
+    from harness.page import build as owner_page
+
     report = build(company, now)
+    try:  # the page is a view for the owners: a failure is said, and the report still goes out
+        page = owner_page.write(company, now)
+        report.footer = (f"Owner page: {page.relative_to(company.root).as_posix()} (written now; owners only, it "
+                         "loads nothing from outside)")
+    except Exception as exc:  # noqa: BLE001
+        report.footer = clean_line(f"Owner page: not written: {type(exc).__name__}: {exc}", LINE_CHARS)
     path = company.state / "reports" / f"daily-{now.strftime('%Y-%m-%dT%H%M%SZ')}.md"
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(report.text(FILE_LINES), encoding="utf-8")  # the saved file holds every line

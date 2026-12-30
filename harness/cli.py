@@ -16,7 +16,8 @@ COMMAND_MODULES: list[str] = ["harness.board.cli", "harness.runner.cli", "harnes
                                "harness.generator.cli", "harness.roles.cli", "harness.jobs.cli",
                                "harness.chat.cli", "harness.sitecheck.cli", "harness.approvals.cli",
                                "harness.memory.cli", "harness.skills.cli", "harness.plan.cli",
-                               "harness.report.cli", "harness.facts.cli"]
+                               "harness.report.cli", "harness.facts.cli", "harness.cost.cli",
+                               "harness.scores.cli", "harness.page.cli"]
 
 
 class UsageError(ValueError):

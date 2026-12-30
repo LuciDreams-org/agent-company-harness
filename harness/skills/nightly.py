@@ -296,7 +296,7 @@ def _run(company: Company, day: str) -> list[str]:
     prompt = PROMPT.format(
         signals="\n".join(f"{s.id} | {s.type} | {s.agent} | {s.text} | {', '.join(s.skills)}" for s in rest),
         skills="\n\n".join(f"### {n}\n{skill_text(company, n)[:SKILL_TEXT_CHARS]}" for n in names))
-    answer = model.ask_json(company.root, dict(company.adapters), prompt)
+    answer = model.ask_json(company.root, dict(company.adapters), prompt, who="job:skills-nightly")
     additions = answer.get("additions", [])
     if not isinstance(additions, list):
         raise model.ModelError("additions must be a list")

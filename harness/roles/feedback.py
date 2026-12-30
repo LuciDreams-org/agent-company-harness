@@ -186,7 +186,7 @@ def propose(company: Company, *, days: int = 7, now: datetime | None = None) -> 
         role = role_path(company, agent).read_text(encoding="utf-8")
         prompt = PROMPT.format(limit=MAX_CHANGES, agent=agent, rejects=tally.rejects, fails=tally.fails,
                                reasons="\n".join(tally.reasons[:MAX_REASONS]), role=role)
-        answer = model.ask_json(company.root, dict(company.adapters), prompt)
+        answer = model.ask_json(company.root, dict(company.adapters), prompt, who="job:weekly-feedback")
         changes = answer.get("changes", [])
         if not isinstance(changes, list):
             out.append(f"{agent}: refused the answer: changes must be a list")

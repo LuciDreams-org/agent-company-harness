@@ -67,7 +67,8 @@ What happens, step by step:
 5. `approve <id>` approves and performs the send once. The example sender writes the email to
    `state/outbox/<id>.eml`.
 6. `report daily` builds the owner report and posts it through the example chat adapter, which appends to
-   `state/outbox/chat.jsonl`.
+   `state/outbox/chat.jsonl`. Its last part is the cost of the two runs (the stand-in agent reports fixed
+   made-up figures), and its last line says where the owner page is: `state/page/index.html`.
 
 Settings used above:
 
@@ -104,6 +105,25 @@ made up.
    - `ACH_BROWSER=<python with Playwright> bin/ach-check --browser`: the site check against a real browser.
    - `ACH_REAL_RUNS=1 python3 -m tests.real.dry_runs`: one real dry run per example agent, nothing sent.
      A changed example role file needs 3 review rounds and a new passing dry run (`ach roles check --final`).
+
+## Owner page, cost and scores
+
+Every number here is worked out by a script from the board and the records. There is no model call and no
+judge. Scores are information only: no score changes what an agent may do, which tier it has, or what needs
+approval.
+
+| # | Command | What it shows |
+|---|---|---|
+| 1 | `ach page` | Writes one page for the owners, `state/page/index.html`. It loads nothing from outside, needs no server and changes nothing. It shows what needs an owner now, one row per agent, the board, jobs, cost, skills, notes and a timeline you can filter. The daily report writes it too and ends with a line saying where it is. |
+| 2 | `ach cost [--days 7]` | Cost per agent and per day. Each figure is marked reported (by the model program), worked out (from a dated price table) or unknown (tokens only). |
+| 3 | `ach scores show` | Each agent's trust score, its change over 7 days and the reason lines. The job `ach scores trust` works it out once a day. |
+| 4 | `ach scores quality` | Run quality per agent per day, 1 to 5. |
+| 5 | `ach scores briefs` | The lowest-scoring briefs of tasks agents filed for each other, and of helpers they started. |
+
+The rules and formulas are in `docs/DESIGN.md` section 16. This picture shows the example company's page,
+built from made-up records (`python3 -m harness.testing.sample_state <copy of examples/harbor-bikes>`):
+
+![The owner page of the made-up example company](docs/pictures/owner-page.png)
 
 Decisions taken where the design left a choice are in `docs/DECISIONS.md`.
 

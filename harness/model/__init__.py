@@ -18,8 +18,10 @@ import json
 import os
 import secrets
 import subprocess
+import sys
 from pathlib import Path
 
+from harness import cost, records
 from harness.proofs import load_adapter
 
 DEFAULT_SPEC = "harness.model:ClaudeModel"
@@ -84,6 +86,7 @@ class ClaudeModel:
             raise ModelError(f"model call failed: {exc}") from exc
         (folder / "transcript.jsonl").write_text(proc.stdout, encoding="utf-8")
         (folder / "stderr.txt").write_text(proc.stderr, encoding="utf-8")
+        self.last_usage = cost.usage_of_text(proc.stdout)  # kept even when the answer is refused below
         if proc.returncode != 0:
             raise ModelError(f"model call exited {proc.returncode}: {proc.stderr.strip()[:200]}")
         tools = init_tools(proc.stdout)
@@ -98,14 +101,34 @@ def adapter(adapters: dict[str, str], company_root: Path) -> object:
     return load_adapter(adapters.get("model") or DEFAULT_SPEC, company_root)
 
 
-def ask(company_root: Path, adapters: dict[str, str], prompt: str, call_root: Path | None = None) -> str:
+def ask(company_root: Path, adapters: dict[str, str], prompt: str, call_root: Path | None = None, *,
+        who: str = "harness", usage: dict | None = None) -> str:
     """`call_root` reaches the default adapter only; a company's own model adapter keeps its own files (behind
-    the wall of docs/GO-LIVE.md section 5 it must not write `state/` for the facts step)."""
+    the wall of docs/GO-LIVE.md section 5 it must not write `state/` for the facts step).
+
+    Cost: an adapter that sets `last_usage` (a dict as `harness.cost.usage_of` makes; the default one does)
+    has it kept. With `call_root` (inside a run, where `state/` may be closed) it is only put in `usage`
+    for the caller to carry; else a `model_call` record is written under `who`, failed calls included."""
     model = adapter(adapters, company_root)
-    if call_root is not None and isinstance(model, ClaudeModel):
-        answer = model.ask(Path(company_root), prompt, call_root=call_root)
-    else:
-        answer = model.ask(Path(company_root), prompt)
+    try:
+        model.last_usage = {}  # an old figure must not count twice
+    except (AttributeError, TypeError):
+        pass  # an adapter that cannot hold one reports no usage
+    try:
+        if call_root is not None and isinstance(model, ClaudeModel):
+            answer = model.ask(Path(company_root), prompt, call_root=call_root)
+        else:
+            answer = model.ask(Path(company_root), prompt)
+    finally:
+        spent = cost.clean(getattr(model, "last_usage", None))
+        if usage is not None:
+            usage.update(spent)
+        if spent and call_root is None:
+            try:  # the cost line must never hide the call's own result or error
+                records.write(Path(company_root), "model_call", who=who,
+                              what=f"model call ({spent.get('model', '?')})", detail={"usage": spent})
+            except (OSError, ValueError) as exc:
+                print(f"model call cost not recorded: {exc}", file=sys.stderr)
     if not isinstance(answer, str):
         raise ModelError("the model adapter must return text")
     return answer
@@ -127,5 +150,6 @@ def json_answer(text: str) -> dict:
     raise ModelError("the model gave no JSON object")
 
 
-def ask_json(company_root: Path, adapters: dict[str, str], prompt: str, call_root: Path | None = None) -> dict:
-    return json_answer(ask(company_root, adapters, prompt, call_root))
+def ask_json(company_root: Path, adapters: dict[str, str], prompt: str, call_root: Path | None = None, *,
+             who: str = "harness", usage: dict | None = None) -> dict:
+    return json_answer(ask(company_root, adapters, prompt, call_root, who=who, usage=usage))

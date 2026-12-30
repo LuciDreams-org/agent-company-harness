@@ -50,6 +50,8 @@ def show_text(root, task_id: str) -> str:
     finally:
         conn.close()
     lines = [json.dumps(task, indent=2)]
+    if task.get("brief_score") is not None:
+        lines.append(f"brief score {task['brief_score']}/5 (worked out by rule, not judged; information only)")
     for record in records.read(root, task_id=task_id, kind="message"):
         lines.append(f"{record['ts']}  {record['who']}: {record['what']}")
     if not os.environ.get("ACH_RUN_ID"):  # the checker's verdicts with its summary, for owners; never in a run

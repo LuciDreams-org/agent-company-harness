@@ -15,6 +15,7 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
+from typing import ClassVar
 
 
 def _outbox(company_root: Path) -> Path:
@@ -47,7 +48,11 @@ class FakeModel:
     `state/fake-model/used`. With no answer left it returns `{}`, which every caller reads as nothing to do.
     """
 
+    USAGE: ClassVar[dict] = {"model": "stub-model", "tokens_in": 800, "tokens_out": 120, "cached_tokens": 0, "turns": 1,
+             "cost_usd": 0.004}  # fixed made-up figures, so the cost path is tested with no model call
+
     def ask(self, company_root: Path, prompt: str) -> str:
+        self.last_usage = dict(self.USAGE)
         folder = Path(company_root) / "state" / "fake-model"
         folder.mkdir(parents=True, exist_ok=True)
         with (folder / "prompts.jsonl").open("a", encoding="utf-8") as out:

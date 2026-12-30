@@ -1,0 +1,21 @@
+# Trust score weights (harness/scores/trust.py). A company may change any of them in its own `scores.toml`
+# (next to company.toml), under the same [trust] heading. Information only: no score changes what an agent
+# may do, which tier it has, or what needs approval.
+
+[trust]
+start = 50.0          # every agent starts here, on a 0 to 100 scale
+day_cap = 4.5         # one day moves the score at most this far up or down (the SDD harness's cap)
+
+# Charges (up) and drains (down), per event of the day (harness/scores/events.py).
+first_pass = 1.0             # work the checker passed in the first round
+passed_later = 0.25          # work the checker passed in a later round
+sent_back = -0.5             # work sent back by the checker
+all_rounds = -1.5            # a task that used all its rounds and went to a person
+failed_run = -1.0            # a run that failed or timed out
+approval_approved = 0.5      # an approval request an owner approved
+approval_denied = -1.0       # an approval request an owner denied
+approval_refused = -0.5      # an approval request refused at filing
+approval_withdrawn = -0.25   # an approval request withdrawn
+repeated_failed_call = -0.5  # the same failed tool call again
+failed_job = -1.0            # a failed scheduled job the agent owns
+corrected_again = -3.0       # an owner had to correct or explain the same thing again (the strongest drain)

@@ -9,6 +9,7 @@ from harness.board import reach, running
 from harness.board import tasks as board
 from harness.company.check import JOB_FAILURE_KIND
 from harness.company.table import NAME_RE, Company
+from harness.scores import brief as scores_brief
 
 HANDOFF_CHECK = "handoff-done"
 RUNNING = ("taken", "reviewing")  # a run holds the task: only an owner may stop it
@@ -186,6 +187,9 @@ def file_new_tasks(conn, company: Company, parent: dict, who: str, new_tasks: li
             if twin:
                 raise board.TaskError(f"already filed as {twin['id']}")
             task = add(conn, company, who=who, source=source, parent_id=parent["id"], **fields)
+            found = scores_brief.record(company.root, f"{fields['title']}\n{fields['body']}", who="runner",
+                                        task_id=task["id"], kind="task", by=who, to=task["agent"])
+            board.update(conn, task["id"], touch=False, brief_score=found["score"])
             lines.append(f"new task {task['id']} for {task['agent']}: {task['title']}")
         except board.TaskError as exc:
             lines.append(f"new task refused: {exc}")

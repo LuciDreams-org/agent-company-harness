@@ -7,7 +7,7 @@ Who may do what:
 | 1 | `add --to <target> --text` | an owner (any target), or a lead (the log or short notes of its own agents) |
 | 2 | `list [target]` | anyone; conduct notes only for an owner |
 | 3 | `delete <id>` | an owner |
-| 4 | `correct --text [--skill]` | an owner |
+| 4 | `correct --text [--skill] [--agent <a> [--again <note id or role>]]` | an owner |
 | 5 | `promote [--days 7]`, `archive --days N` | the scheduler (`job:<name>`) or a person |
 
 Every notes command is refused inside an agent run (the runner's `ACH_RUN_ID` marker). Like the approval
@@ -79,8 +79,11 @@ def cmd_notes(args: argparse.Namespace) -> int:
             if not args.text:
                 print("ach notes correct needs --text", file=sys.stderr)
                 return 2
-            entry = corrections.add(company, args.text, who=who, skill=args.skill)
-            print(f"correction saved for {entry['skill'] or 'the nightly skill run to place'}")
+            entry = corrections.add(company, args.text, who=who, skill=args.skill, agent=args.agent,
+                                    again=args.again)
+            print(f"correction saved for {entry['skill'] or 'the nightly skill run to place'}"
+                  + (f"; agent {entry['agent']}" if entry["agent"] else "")
+                  + (f"; said again (already held: {entry['again']})" if entry["again"] else ""))
         elif args.action == "promote":
             for line in promote.run(company, days=args.days or 7, who=who):
                 print(line)
@@ -109,6 +112,9 @@ def register(subparsers: argparse._SubParsersAction) -> None:
     parser.add_argument("--to", default="", help="add: log:<agent>, short:<agent>, shared, skill:<s>, conduct:<agent>")
     parser.add_argument("--text", default="")
     parser.add_argument("--skill", default="", help="correct: the skill the correction is about")
+    parser.add_argument("--agent", default="", help="correct: the agent the correction is for")
+    parser.add_argument("--again", default="", help="correct: the id of a note the agent already held on this, "
+                                                    "or `role` for its role file")
     parser.add_argument("--days", type=int, default=None, help="promote: notes of the last N days (7); archive: age")
     parser.add_argument("--as", dest="who", default=None, help="owner:<name>, lead:<name> or job:<name>")
     add_company_arg(parser)

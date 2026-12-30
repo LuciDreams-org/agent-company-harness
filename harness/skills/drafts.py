@@ -79,7 +79,8 @@ def run(company: Company, *, days: int = 30, now: datetime | None = None) -> lis
                        "\n".join(f"- {clean_line(t, 120)}" for t in titles[-TITLES_SHOWN:])
                        for (agent, work), titles in sorted(found.items()))
     answer = model.ask_json(company.root, dict(company.adapters),
-                            PROMPT.format(skills=", ".join(sorted(existing)) or "(none)", groups=text))
+                            PROMPT.format(skills=", ".join(sorted(existing)) or "(none)", groups=text),
+                            who="job:skill-drafts")
     proposals = answer.get("drafts", [])
     report = []
     made = 0

@@ -407,3 +407,66 @@ This is a later, company-side step. It is not part of the first build's pass cri
 3. **What the harness ships.** The checker and a made-up sample history for Harbor Bikes, with a sample company table. The sample includes planted failures: work with two owners, work outside its owner's limits, and a send filed under the wrong tier.
 4. **What a company does.** It runs the checker on its own history and fixes its company table where the replay finds a gap. That history never enters this repository. Only the company's private folder holds it.
 5. **Result.** One report per run: counts per finding, and the list of past work that failed each rule.
+
+## 16. Cost, scores and the owner page
+
+Every figure in this section is worked out by a script from records the harness already keeps. No model is called. A judge that reads work with a model belongs to the later evaluation layer. It could add a dimension to a brief score (`DIMENSIONS` in `harness/scores/brief.py`) or a part to run quality (`PARTS` in `harness/scores/quality.py`). Nothing of it is built.
+
+**Scores are information only.** No score changes what an agent may do, which tier it has, or what needs approval. Only `ach scores`, the owner page and the daily report read them. A test checks that no other module reads the trust or quality score. The page and the commands say so wherever a score is shown.
+
+**Cost.** Cost is kept for every agent run (the checker's included), for each model call the harness makes itself (skill loop, notes promote, role feedback) and for the facts step.
+
+1. The model program reports when the run ends. The harness keeps the model, tokens in, tokens out, cached tokens, cache-write tokens, turns, and the cost in dollars when one is reported.
+2. Where no cost is reported, the cost comes from a price table kept as data with dates. Each row is in force from its date, so an old run keeps the price of its day. The harness ships no prices; a company adds its own in `prices.toml`.
+3. Every figure is marked: `reported`, `worked out`, or `unknown`. An unknown figure shows tokens only, never a guess.
+
+**Trust score.** One number per agent, from 0 to 100. The rules follow the SDD harness trust battery.
+
+| # | Rule | Value |
+|---|---|---|
+| 1 | Start | 50 (decision 33) |
+| 2 | Most one day can move it | 4.5 up or down (the SDD harness cap) |
+| 3 | Days scored | every whole UTC day not scored yet, at most the last 7 |
+| 4 | A day with no work, or no event with a weight | no change, no line |
+| 5 | History | one `score` record per agent and day, with the reason lines; append-only |
+| 6 | Weights | `harness/scores/weights.toml`; the company's `scores.toml` wins |
+
+| # | Event | Default weight |
+|---|---|---|
+| 1 | Work the checker passed in the first round | +1 |
+| 2 | Work the checker passed in a later round | +0.25 |
+| 3 | Work sent back | -0.5 |
+| 4 | A task that used all its rounds and went to a person | -1.5 |
+| 5 | A failed or timed-out run | -1 |
+| 6 | An approval request approved / denied / refused at filing / withdrawn | +0.5 / -1 / -0.5 / -0.25 |
+| 7 | The same failed tool call again | -0.5 |
+| 8 | A failed scheduled job the agent owns | -1 |
+| 9 | An owner had to correct or explain the same thing again | -3 (the strongest drain) |
+
+Row 9 is a correction for an agent on a matter it already held. The owner writes it with `ach notes correct --agent <a> --again <note id or role>`. A correction with the same words as an earlier one for that agent counts too.
+
+**Run quality.** One score per agent per day, from 1 to 5, worked out by rule, not judged.
+
+| # | Part | Weight | Value (0 to 1) |
+|---|---|---|---|
+| 1 | Passed first time | 0.4 | tasks passed in round 1 / tasks the checker passed or rejected |
+| 2 | Rounds used | 0.2 | 1 - rejects / verdicts |
+| 3 | Runs that ended well | 0.2 | 1 - failed runs / runs |
+| 4 | No person needed | 0.2 | 1 - tasks moved to a person / runs (at least 0) |
+
+Score = 1 + 4 x (the weighted mean of the parts that have data), to one decimal. Parts 1 and 2 have data only when the checker judged work that day. A day with no run has no score.
+
+**Brief quality.** Two kinds of brief are scored with fixed points. One is a task an agent files for another agent; its score is kept on the task (`brief_score`). The other is the brief of a helper an agent starts. The dimensions come from the SDD harness prompt-quality hook: context, a specific ask, a stated scope. One is our own: what done looks like. Each dimension scores 1 to 5, and the brief's score is their mean. The table of points is in `harness/scores/brief.py`.
+
+**Owner page.** `ach page` writes one file, `state/page/index.html`, from the board and the records. It needs no server. It loads nothing from outside: no file, font, script, picture or link. Its Content-Security-Policy lets only its own filter script run. It has no button: approvals, denials and runs stay where they are. Its parts, in order:
+
+1. what needs an owner now;
+2. one row per agent;
+3. the board by state;
+4. scheduled jobs;
+5. cost per day per agent;
+6. skills;
+7. notes and role file changes;
+8. a timeline you can filter by agent and kind.
+
+Every text from a record is cleaned like a report line, its addresses are broken, and it is escaped. Only names, counts and short lines are shown. The file is mode 600, inside the state folder, which git never tracks. `docs/GO-LIVE.md` says who may read it.

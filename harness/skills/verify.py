@@ -53,7 +53,8 @@ def _run(company: Company, day: str) -> list[str]:
         blocks.append(f"## Update {update['id']} to skill {update['skill']}\n"
                       f"Signal ({signal['type']}, {signal['agent']}): {signal['text']}\n"
                       f"Skill text before:\n{before}\nAdded line:\n{update['lesson']}\n")
-    answer = model.ask_json(company.root, dict(company.adapters), PROMPT.format(updates="\n".join(blocks)))
+    answer = model.ask_json(company.root, dict(company.adapters), PROMPT.format(updates="\n".join(blocks)),
+                            who="job:skills-nightly")
     verdicts = answer.get("verdicts", [])
     by_id = {}
     for verdict in verdicts if isinstance(verdicts, list) else []:

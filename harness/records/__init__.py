@@ -15,7 +15,7 @@ from pathlib import Path
 KINDS = frozenset({
     "task", "message", "run_end", "check", "verdict", "approval", "skill_use",
     "skill_update", "note", "chat_route", "routing", "tool_failure", "job_failure",
-    "plan", "report", "role_change", "facts",
+    "plan", "report", "role_change", "facts", "model_call", "score",
 })
 FIELDS = ("ts", "kind", "task_id", "run_id", "who", "what", "input_ref", "output_ref",
           "tools_used", "ended", "duration_s", "detail")
@@ -98,8 +98,8 @@ def read(company: Path, *, task_id: str | None = None, kind: str | None = None,
                 record = json.loads(line)
             except ValueError:
                 continue  # a torn line (crash, full disk) must not stop every later run; see bad_lines()
-            if not isinstance(record, dict):
-                continue
+            if not isinstance(record, dict) or not isinstance(record.get("ts"), str):
+                continue  # every record written here has a text time; one without it is not ours
             if task_id is not None and record.get("task_id") != task_id:
                 continue
             if kind is not None and record.get("kind") != kind:

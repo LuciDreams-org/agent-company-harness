@@ -39,6 +39,18 @@ catchup = true
 autofix = "off"
 
 [[job]]
+name = "trust-score"
+owner = "checker"
+desc = "Work out each agent's trust score for the days not scored yet (information only, no model)."
+cron = "0 6 * * *"
+cmd = "harness/bin/ach scores trust"
+managed = true
+criticality = "low"
+timeout = 120
+catchup = true
+autofix = "off"
+
+[[job]]
 name = "daily-report"
 owner = "ops"
 desc = "Send the owners the daily report with the needs-you list."

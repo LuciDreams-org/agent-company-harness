@@ -150,10 +150,22 @@ None of these needs a field in the company table. The daily report uses `stuck_a
 | # | Command | What it does | Files |
 |---|---|---|---|
 | 1 | `ach plan daily` | Adds a task for each failed job, then sets priorities: overdue 1, due within 1 day at most 2. No model. A due value is `YYYY-MM-DD` or an ISO time. | none |
-| 2 | `ach report daily` | The owners' report in 8 parts (needs you, failed jobs, runs, changed agent and skill files, new notes and skill updates, routing, failed checks, approval requests refused or withdrawn), posted through the chat adapter. No model. Its window and file changes start at the last delivered report (with one report a day: the day before). A report whose post failed, with a broken part, or run with `--no-post` is not delivered, so the next one holds the same items again. | `state/reports/daily-<time>.md`, `state/snapshots/<time>.json` |
+| 2 | `ach report daily` | The owners' report in 10 parts (needs you, failed jobs, runs, changed agent and skill files, new notes and skill updates, routing, failed checks, approval requests refused or withdrawn, cost, trust scores that fell), posted through the chat adapter. It writes the owner page first and ends with one line saying where it is. No model. Its window and file changes start at the last delivered report (with one report a day: the day before). A report whose post failed, with a broken part, or run with `--no-post` is not delivered, so the next one holds the same items again. | `state/reports/daily-<time>.md`, `state/snapshots/<time>.json` |
 | 3 | `ach roles proposals` | Counts rejected reviews and failed runs per agent over 7 days; for at most 2 agents with 2 or more, one model call with no tools proposes exact line changes to the role file. | `state/reports/rejects-<day>.md`, `state/roles/proposals.json` |
 | 4 | `ach roles accept <id>`, `ach roles drop <id>` | An owner decides one proposal. Accept changes the line, sets the next version and today's date, and writes the generated files again. | `roles/<agent>.md`, `generated/` |
 | 5 | `ach facts extract <file>` | Outside text to plain facts, by a model call with no tools; agents run it before working from an email or a page. The facts file name ends with `.facts.md` and is never written through a link. Inside a run, the text and the facts file must be in the run's own folder. | `<file>.facts.md` or `--out` |
+| 6 | `ach page` | The owner page from the board and the records (`docs/DESIGN.md` section 16). No model; it changes nothing. | `state/page/index.html` (mode 600) |
+| 7 | `ach cost [--days N \| --from D --to D]` | Cost per agent and per day; each figure reported, worked out or unknown. | none |
+| 8 | `ach scores trust` | The daily job (`trust-score` in the jobs file): trust scores for the whole days not scored yet. Information only. | `score` records |
+| 9 | `ach scores show \| quality \| briefs` | Trust scores with 7-day change and reasons; run quality per day; the lowest brief scores. | none |
+| 10 | `ach notes correct --text ... --agent <a> [--again <note id or role>]` | An owner correction for one agent. `--again` names the note or the role file the agent already held on the matter; the same words twice count too. That is the strongest drain of its trust score. | `memory/corrections.jsonl` |
+
+Two optional files next to `company.toml`, both read by script only:
+
+| # | File | What it holds |
+|---|---|---|
+| 1 | `prices.toml` | `[[price]]` rows: `model`, `from` (a date), `in`, `out`, `cache_read`, `cache_write` in dollars per million tokens. A row is in force from its date; add rows, never change one. Used only when the model program reports no cost. Format: `harness/cost/prices.toml`. |
+| 2 | `scores.toml` | `[trust]` weights that replace the defaults of `harness/scores/weights.toml` (`start`, `day_cap`, and one weight per event). An unknown name is refused. |
 
 Agents cannot read `state/reports/`, `state/snapshots/` or `state/roles/`.
 

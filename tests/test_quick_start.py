@@ -43,7 +43,7 @@ class TestQuickStart(unittest.TestCase):
         self.assertRegex(out, r"a-[0-9a-f]+\s+performed\s+email")
         self.assertIn("To: ada@example.com", out)
         self.assertIn("posted through the chat adapter", out)
-        self.assertIn("Updates that failed their check", out)  # the report's last part, in the chat file
+        self.assertIn("Owner page: state/page/index.html", out)  # the report's last line, in the chat file
 
     def test_the_runner_warning_comes_before_the_first_runner_command(self):
         text = README.read_text(encoding="utf-8")

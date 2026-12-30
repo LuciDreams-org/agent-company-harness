@@ -169,9 +169,10 @@ def _extract(company: Company, source: Path, out: Path | None, who: str,
     if folder is not None:
         calls = folder / MODEL_CALLS
         calls.mkdir(parents=True, exist_ok=True)
+    spent: dict = {}  # inside a run, the model call's usage rides on the facts log to the runner
     answer = model.ask_json(company.root, dict(company.adapters),
                             PROMPT.format(limit=MAX_FACTS, marker=marker, text=text.replace(marker, "")),
-                            call_root=calls)
+                            call_root=calls, who=who or "facts-step", usage=spent)
     raw = answer.get("facts")
     if not isinstance(raw, list):
         raise model.ModelError("the answer has no list of facts")
@@ -186,6 +187,8 @@ def _extract(company: Company, source: Path, out: Path | None, who: str,
     if folder is None:
         records.write(company.root, "facts", **entry)
     else:  # the runner copies it into the records after the run
+        if spent:
+            entry["detail"]["usage"] = spent
         with (folder / FACTS_LOG).open("a", encoding="utf-8") as log:
             log.write(json.dumps(entry) + "\n")
     return target, facts
