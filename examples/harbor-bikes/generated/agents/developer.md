@@ -1,7 +1,7 @@
 ---
 name: developer
 description: Builds the online store site and scripts. May start helper subagents.
-tools: Bash, Read, Write, Edit, Glob, Grep, Agent, mcp__browser__open_page, mcp__browser__screenshot
+tools: Bash, Read, Write, Edit, Glob, Grep, Agent(code-explorer, tester, diff-reviewer, site-check-desktop, site-check-phone), mcp__browser__open_page, mcp__browser__screenshot
 model: opus
 ---
 

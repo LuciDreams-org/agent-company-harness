@@ -95,8 +95,9 @@ made up.
 3. Go live step by step, each step with its undo: `docs/GO-LIVE.md`.
 4. Check this repository: `bin/ach-check` (no model calls).
 5. Tagged suites, never in the default check:
-   - `ACH_REAL_RUNS=1 bin/ach-check --real`: 3 real `claude -p` runs that prove an agent gets exactly its
-     tools, its lead's rules and the failed-call warning, and never a send tool.
+   - `ACH_REAL_RUNS=1 bin/ach-check --real`: 4 real `claude -p` runs that prove an agent gets exactly its
+     tools, its lead's rules and the failed-call warning, never a send tool, and that the developer starts
+     only its own helpers.
    - `ACH_BROWSER=<python with Playwright> bin/ach-check --browser`: the site check against a real browser.
    - `ACH_REAL_RUNS=1 python3 -m tests.real.dry_runs`: one real dry run per example agent, nothing sent.
      A changed example role file needs 3 review rounds and a new passing dry run (`ach roles check --final`).

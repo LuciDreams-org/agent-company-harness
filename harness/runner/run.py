@@ -356,6 +356,7 @@ def _run(conn, company: Company, task: dict, checker: bool) -> RunOutcome:
         path = review.work_file(company, task["id"])
         if not path.is_file():
             reason = "no saved work for the checker: a person must look"
+            requests.checker_rejected(conn, company, task, run_id, review.UNFINISHED)
             board.set_state(conn, company.root, task["id"], "needs_person", reason, who="runner",
                             expected=("reviewing",), run_id=run_id)
             return RunOutcome(task["id"], run_id, 0, 0.0, "needs_person", reason)
@@ -400,7 +401,8 @@ def _run(conn, company: Company, task: dict, checker: bool) -> RunOutcome:
             records.write(company.root, "message", who="runner", task_id=task["id"],
                           what=f"{len(new_tasks) - MAX_NEW_TASKS} more new tasks refused: at most {MAX_NEW_TASKS} a run")
     # A maker's run reaches "review" only through finish_maker, which files the requests before that move.
-    if not checker and exit_code == 0 and state in counted and state != "review":
+    # A task that needs review and did not reach the checker files nothing: no checker would judge it.
+    if not checker and exit_code == 0 and state in counted and state != "review" and not task["needs_review"]:
         _file_result_approvals(conn, company, task, run_dir, result)
     return RunOutcome(task["id"], run_id, exit_code, duration, state, reason, result)
 

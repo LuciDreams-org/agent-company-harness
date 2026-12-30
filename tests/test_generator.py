@@ -36,7 +36,7 @@ class GeneratorTest(CompanyTest):
     def tools(self, agent):
         header = self.file(f"{agent}.md").split("---")[1]
         line = next(x for x in header.splitlines() if x.startswith("tools: "))
-        return line[7:].split(", ")
+        return [t.strip() for t in re.findall(r"[^,(]+(?:\([^)]*\))?", line[7:]) if t.strip()]
 
 
 class TestHeaderAndTools(GeneratorTest):
@@ -62,10 +62,26 @@ class TestHeaderAndTools(GeneratorTest):
 
     def test_agent_tool_and_helpers_only_for_developer(self):
         for name in load(self.company).agents:
-            has_agent = "Agent" in self.tools(name)
+            has_agent = any(t.startswith("Agent") for t in self.tools(name))
             helpers = [p for p in self.files if p.startswith(f"generated/agents/{name}/helpers/")]
             self.assertEqual(has_agent, name == "developer", name)
             self.assertEqual(bool(helpers), name == "developer", name)
+
+    def test_the_developer_may_start_only_its_helpers(self):
+        """The developer's tools line names its helpers, so a run started with `claude -p --agent` cannot
+        start a built-in or any other subagent type (a bare `Agent` would allow every type)."""
+        helpers = [h.name for h in load(self.company).agent("developer").helpers]
+        self.assertEqual(len(helpers), 5)
+        tools = self.tools("developer")
+        self.assertIn(f"Agent({', '.join(helpers)})", tools)
+        self.assertNotIn("Agent", tools)
+        toml = self.company / "company.toml"
+        text = toml.read_text()
+        start = text.index("helpers = [", text.index('name = "developer"'))
+        end = text.index("\n]\n", start) + 3
+        toml.write_text(text[:start] + text[end:])
+        with self.assertRaisesRegex(CompanyError, "needs at least one helper"):
+            build.build(load(self.company))
 
     def test_agent_tool_elsewhere_is_refused(self):
         toml = self.company / "company.toml"

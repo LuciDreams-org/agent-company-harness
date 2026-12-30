@@ -17,6 +17,7 @@ from harness.memory import notes
 
 MAX_REVIEW_ROUNDS = 3
 MAX_SHORT_NOTES_PER_REVIEW = 3  # one review cannot fill the agent's hot tier
+UNFINISHED = "the review ended without a verdict"
 
 
 def _collect(company: Company, task: dict, run_id: str, reasons: list[str]) -> None:
@@ -66,8 +67,10 @@ def finish_checker(conn, company: Company, task: dict, run_id: str, run_dir: Pat
             raise ResultError(f"exit code {exit_code}")
         result = read_result(run_dir, checker=True)
     except ResultError as exc:
+        _note(company, task, run_id, requests.checker_rejected(conn, company, task, run_id, UNFINISHED))
         return _move(conn, company, task, "needs_person", f"checker run failed: {exc}", run_id)
     if result["status"] != "done":
+        _note(company, task, run_id, requests.checker_rejected(conn, company, task, run_id, UNFINISHED))
         detail = result.get("message") or result.get("summary") or "no detail"
         return _move(conn, company, task, "needs_person", f"checker {result['status']}: {detail}", run_id)
 
@@ -91,8 +94,11 @@ def finish_checker(conn, company: Company, task: dict, run_id: str, run_dir: Pat
                   task_id=task["id"], run_id=run_id, ended=result["verdict"], detail=detail)
 
     if result["verdict"] == "pass":
+        # The move first: if a person stopped the task meanwhile, the move fails and nothing is released
+        # (the held requests are then withdrawn as stale).
+        moved = _move(conn, company, task, "done", "checker passed", run_id)
         _note(company, task, run_id, requests.checker_passed(conn, company, task, work.get("drafts") or {}, run_id))
-        return _move(conn, company, task, "done", "checker passed", run_id)
+        return moved
     _note(company, task, run_id, requests.checker_rejected(conn, company, task, run_id))
 
     round_number = task["review_round"] + 1

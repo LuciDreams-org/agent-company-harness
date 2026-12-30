@@ -125,7 +125,7 @@ def needs_you(company: Company, now: datetime) -> list[str]:
     lines = []
     conn = db.connect(company.root)
     try:
-        for a in requests.list_pending(conn):
+        for a in requests.list_pending(conn, company):
             state = {"pending": "waiting for an owner's answer", "approved": "approved, not performed yet",
                      "performing": "outcome unknown: check the outside system, then `ach approve resolve`"}
             shown = requests.shown_state(a)

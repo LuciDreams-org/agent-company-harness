@@ -67,8 +67,11 @@ def _program_module(company: Company, kind: str):
 
 
 def post_text(company: Company, approval_id: str, kind: str, agent: str, task_id: str, draft: str, digest: str,
-              summary: str) -> str:
+              summary: str, held: bool = False) -> str:
     module = _program_module(company, kind)
+    answer = (f"This request is {WAITING}: `approve {approval_id}` works only after the checker passes it "
+              f"(a chat line says so). `deny {approval_id}` works now." if held
+              else f"Reply `approve {approval_id}` or `deny {approval_id}`.")
     lines = module.post_lines(draft) if hasattr(module, "post_lines") else [draft.rstrip("\n")]
     # Every draft line carries a "| " prefix, so draft text can never pose as the lines around it.
     shown = [f"| {line}" for chunk in lines for line in (chunk.split("\n") if chunk else [""])]
@@ -80,7 +83,7 @@ def post_text(company: Company, approval_id: str, kind: str, agent: str, task_id
         *shown,
         f"draft sha256: {digest}",
         f"agent's label (not the draft): {label}",
-        f"Reply `approve {approval_id}` or `deny {approval_id}`.",
+        answer,
     ])
 
 
@@ -108,7 +111,10 @@ def _read_draft(run_dir: Path, draft_name: str) -> bytes:
 def is_output(run_dir: Path, draft_name: str, outputs: list[str]) -> bool:
     """True when the draft names one of the run's outputs (the files the checker is shown)."""
     try:
-        wanted = (run_dir / draft_name).resolve()
+        given = run_dir / draft_name
+        wanted = given.resolve()
+        if given.is_symlink() or not wanted.is_relative_to(run_dir.resolve()):
+            return False
         return any(isinstance(o, str) and (run_dir / o).resolve() == wanted for o in outputs)
     except (OSError, ValueError):
         return False
@@ -124,6 +130,10 @@ def file_request(conn, company: Company, task: dict, agent: str, run_dir: Path, 
         raise ApprovalError("an approval request needs kind and draft as text")
     if not is_output(run_dir, draft_name, outputs):
         raise ApprovalError(f"draft {draft_name} is not one of the run's outputs, so no checker would see it")
+    # Read fresh: a request is filed while the maker's task is still taken, right before it moves to review.
+    if task["needs_review"] and board.get(conn, task["id"])["state"] not in REVIEW_STATES:
+        raise ApprovalError("the task needs review and its work did not reach the checker, so nothing is filed")
+    withdraw_stale(conn, company)  # a request left waiting by an unfinished review frees its slot first
     reason = tiers.why_not_requestable(company, kind)
     if reason:
         raise ApprovalError(reason)
@@ -155,7 +165,7 @@ def file_request(conn, company: Company, task: dict, agent: str, run_dir: Path, 
     held = bool(task["needs_review"])
 
     approval_id = board.new_id("a")
-    text = post_text(company, approval_id, kind, agent, task["id"], draft, digest, summary)
+    text = post_text(company, approval_id, kind, agent, task["id"], draft, digest, summary, held)
     if len(text) > MAX_POST_CHARS:
         raise ApprovalError(f"the chat post would be {len(text)} characters; at most {MAX_POST_CHARS}, so an owner "
                             "sees all of it")
@@ -215,13 +225,46 @@ def get(conn, approval_id: str) -> dict:
     return dict(row)
 
 
-def list_pending(conn) -> list[dict]:
+def list_pending(conn, company: Company | None = None) -> list[dict]:
+    if company is not None:
+        withdraw_stale(conn, company)
     rows = conn.execute("SELECT * FROM approvals WHERE state IN ('pending', 'approved', 'performing') "
                         "ORDER BY requested_at, id").fetchall()
     return [dict(r) for r in rows]
 
 
 WAITING = "waiting for the checker"
+# Task states in which a held request can still reach its checker: the maker's run is ending (taken), or
+# the work waits for or is in review. In any other state the round will never be judged.
+REVIEW_STATES = ("taken", "review", "reviewing")
+
+
+def withdraw_stale(conn, company: Company) -> list[str]:
+    """Withdraw every held request whose task left the review cycle without a checker pass (the checker run
+    failed, a person stopped, set aside, reopened or closed the task). Called before requests are listed,
+    answered or counted, so such a request never waits forever or holds an agent's slot."""
+    rows = conn.execute(
+        "SELECT a.* FROM approvals a JOIN tasks t ON t.id = a.task_id WHERE a.state = 'pending' "
+        "AND a.review = 'waiting' AND t.state NOT IN ('taken', 'review', 'reviewing')").fetchall()
+    lines = []
+    for approval in (dict(r) for r in rows):
+        line = _withdraw(conn, approval, "its task left the review without a checker pass")
+        records.write(company.root, "approval", who="runner", what=line, task_id=approval["task_id"],
+                      ended="withdrawn", detail={"approval_id": approval["id"]})
+        _tell_owners(company, line)
+        lines.append(line)
+    return lines
+
+
+def _tell_owners(company: Company, text: str) -> None:
+    """A short chat line when a held request is released or withdrawn. A failed post changes nothing: the
+    request's state is in `ach approve list` and the daily report."""
+    try:
+        spec = company.adapters.get("chat", "")
+        if spec:
+            load_adapter(spec).post(company.root, text)
+    except Exception as exc:  # noqa: BLE001 (a notice only; the state change already happened)
+        records.write(company.root, "approval", who="runner", what=f"chat notice failed: {exc}"[:300])
 
 
 def shown_state(approval: dict) -> str:
@@ -239,9 +282,12 @@ def checker_passed(conn, company: Company, task: dict, drafts: dict[str, str], r
     checker was shown and that file still has the bytes the request copied. Any other is withdrawn."""
     lines = []
     for approval in _held(conn, task):
-        path = next((p for p, digest in drafts.items() if digest == approval["draft_hash"]), "")
-        now = draft_hash(Path(path)) if path and Path(path).is_file() and not Path(path).is_symlink() else ""
-        if now and now == approval["draft_hash"]:
+        unchanged = any(digest == approval["draft_hash"] and Path(p).is_file() and not Path(p).is_symlink()
+                        and draft_hash(Path(p)) == digest for p, digest in drafts.items())
+        if approval["filed_round"] != task["review_round"]:
+            line = _withdraw(conn, approval, "it was filed in another review round")
+            ended = "withdrawn"
+        elif unchanged:
             conn.execute("UPDATE approvals SET review = 'passed' WHERE id = ? AND review = 'waiting'",
                          (approval["id"],))
             line = f"approval request {approval['id']}: the checker passed this draft; an owner may approve it"
@@ -251,17 +297,21 @@ def checker_passed(conn, company: Company, task: dict, drafts: dict[str, str], r
             ended = "withdrawn"
         records.write(company.root, "approval", who="runner", what=line, task_id=task["id"], run_id=run_id,
                       ended=ended, detail={"approval_id": approval["id"]})
+        _tell_owners(company, line)
         lines.append(line)
     return lines
 
 
-def checker_rejected(conn, company: Company, task: dict, run_id: str) -> list[str]:
-    """The checker rejected the round: every request that round filed is withdrawn."""
+def checker_rejected(conn, company: Company, task: dict, run_id: str,
+                     why: str = "the checker rejected the round that filed it") -> list[str]:
+    """The checker rejected the round, or the review ended without a verdict: every request that round
+    filed is withdrawn."""
     lines = []
     for approval in _held(conn, task):
-        line = _withdraw(conn, approval, "the checker rejected the round that filed it")
+        line = _withdraw(conn, approval, why)
         records.write(company.root, "approval", who="runner", what=line, task_id=task["id"], run_id=run_id,
                       ended="withdrawn", detail={"approval_id": approval["id"]})
+        _tell_owners(company, line)
         lines.append(line)
     return lines
 
@@ -289,6 +339,7 @@ def _owner_only(company: Company, who: str) -> None:
 def decide(conn, company: Company, approval_id: str, *, who: str, approve: bool) -> dict:
     """The first answer wins. Approving also performs the action, once."""
     _owner_only(company, who)
+    withdraw_stale(conn, company)
     state = "approved" if approve else "denied"
     current = get(conn, approval_id)
     if approve and current["review"] == "waiting":

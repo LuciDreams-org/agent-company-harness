@@ -10,7 +10,7 @@ in `<company>/harness/`). Run every command from `<company>`.
 
 | # | Do | Command | Changes outside the folder | Undo |
 |---|---|---|---|---|
-| 1 | Copy the harness into the company folder. | `bin/ach-install <company> --into` (from a checkout of this repository) | Nothing. | Delete `<company>/harness/`. Company files it added from `examples/blank/` are listed in its output; delete those you did not edit. |
+| 1 | Copy the harness into the company folder. It adds `state/.gitignore` and `runs/.gitignore`, so the working state is never committed. The `docs/` folder is not copied: this guide and the company table doc (`docs/COMPANY-TABLE.md`) stay in the checkout. | `bin/ach-install <company> --into` (from a checkout of this repository) | Nothing. | Delete `<company>/harness/`. Company files it added from `examples/blank/` are listed in its output; delete those you did not edit. |
 | 2 | Fill in the company files: `company.toml`, `roles/`, `homes/`, the skills folder, `jobs.toml` with an `owner` on every job. | `harness/bin/ach company check` | Nothing. | Edit the files back. |
 | 3 | Write the generated agent files. | `harness/bin/ach gen` | Nothing. | Delete `generated/`. |
 | 4 | Run the check command. In an installed copy it runs in company mode: the table, the generated files, the role files and the harness manifest. | `harness/bin/ach-check` | Nothing. | Nothing to undo. |

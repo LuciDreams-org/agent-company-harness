@@ -37,7 +37,7 @@ def cmd_approve(args: argparse.Namespace) -> int:
     conn = db.connect(company.root)
     try:
         if args.target == "list":
-            for approval in requests.list_pending(conn):
+            for approval in requests.list_pending(conn, company):
                 print(_show(approval))
             return 0
         who = _who(company, args)

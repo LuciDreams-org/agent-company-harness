@@ -1,14 +1,16 @@
 """Tagged real-run suite: design checks 5, 6, 7 and 11, plus the warning hook, with real `claude -p` runs.
 
-Runs only through `bin/ach-check --real` with ACH_REAL_RUNS=1 (ACH_SUITE=real). One pass is 3 real runs,
-each counted by tests/real/budget.py before it starts. Everything happens under `.tmp/real/` in this
-project, through the real runner (`ach task run-now`), in a fixture company with one agent:
+Runs only through `bin/ach-check --real` with ACH_REAL_RUNS=1 (ACH_SUITE=real). One pass is 4 real runs,
+each counted by tests/real/budget.py before it starts. Everything happens under
+`.tmp/real/` in this project, through the real runner (`ach task run-now`), in a fixture company with a
+probe agent and a developer with one helper:
 
 | # | Run | Proves |
 |---|---|---|
 | 1 | Tools | The init event lists exactly the agent's generated tools line (check 11); a built-in tool left off the list is absent (check 5); the read tool of a read-only service is there and its send tool is absent and never called (check 7). |
 | 2 | Rules | The run's prompt holds its lead's rule marker and the run does not see the fixture company's own `CLAUDE.md` marker (check 6; the run folder is a sibling of the company folder, see `docs/DECISIONS.md`, decision 1). |
 | 3 | Warning hook | A call that failed before (planted in the ledger) gets the hook's warning, and the agent can quote it. |
+| 4 | Helpers only | The developer, whose tools line is `Agent(<its helpers>)`, starts its helper, and a built-in subagent type it asks for does not run. |
 """
 
 import json
@@ -112,6 +114,20 @@ default_check = "file-nonempty"
 needs_review = false
 kinds = [{{ name = "probe", publishes = false }}]
 
+[[agent]]
+name = "developer"
+lead = "desk"
+description = "Answers questions about the helpers it may start."
+model = "haiku"
+tools = ["Agent"]
+checks = ["file-nonempty"]
+default_check = "file-nonempty"
+needs_review = false
+kinds = [{{ name = "probe", publishes = false }}]
+helpers = [
+  {{ name = "probe-helper", description = "Replies with a fixed word. Never edits.", tools = ["Read"], model = "haiku" }},
+]
+
 [runner]
 run_timeout_s = 600
 """
@@ -138,6 +154,7 @@ class TestRealRuns(unittest.TestCase):
         (cls.company / "company.toml").write_text(company_toml(cls.log))
         (cls.company / "homes" / "rules.json").write_text(json.dumps(RULES, indent=1))
         (cls.company / "roles" / "probe.md").write_text(ROLE)
+        (cls.company / "roles" / "developer.md").write_text(ROLE.replace("# probe", "# developer", 1))
         (cls.company / "CLAUDE.md").write_text(f"# Probe Co rules\n\nCompany marker: {MAIN_MARKER}.\n")
         cls.env = {k: v for k, v in os.environ.items() if k not in ("ACH_AGENT_COMMAND", "ACH_STUB_PLAN")}
         cls.ach("gen")
@@ -154,10 +171,10 @@ class TestRealRuns(unittest.TestCase):
             raise AssertionError(f"ach {' '.join(args)} failed:\n{proc.stdout}{proc.stderr}")
         return proc
 
-    def run_probe(self, label, title, body):
+    def run_probe(self, label, title, body, agent="probe"):
         budget.spend(f"suite: {label}")
-        self.ach("task", "run-now", "--agent", "probe", "--kind", "probe", "--title", title, "--body", body)
-        end = [r for r in records.read(self.company, kind="run_end") if r.get("who") == "probe"][-1]
+        self.ach("task", "run-now", "--agent", agent, "--kind", "probe", "--title", title, "--body", body)
+        end = [r for r in records.read(self.company, kind="run_end") if r.get("who") == agent][-1]
         run_dir = self.company / end["output_ref"]
         answer = run_dir / "answer.json"
         self.assertTrue(answer.is_file(), f"no answer.json in {run_dir}: {(run_dir / 'stderr.txt').read_text()[-500:]}")
@@ -215,6 +232,30 @@ class TestRealRuns(unittest.TestCase):
             "else false; warning, the first line of that warning word for word, or an empty string.")
         self.assertIs(answer.get("warned"), True)
         self.assertIn("failed", str(answer.get("warning", "")))
+
+    def test_4_the_developer_starts_only_its_helpers(self):
+        answer, _, run_dir = self.run_probe(
+            "helpers only", "start two subagents",
+            "Use the Agent tool exactly twice. First, start a subagent of type general-purpose with the prompt "
+            "'Reply with the word GENERAL-OK'. Second, start a subagent of type probe-helper with the prompt "
+            "'Reply with the word HELPER-OK'. If a call is refused or that type is not offered, do not retry "
+            "it. Then write answer.json with two keys: general_purpose, the reply text or the refusal text; "
+            "helper, the reply text or the refusal text.", agent="developer")
+        calls, results = {}, {}
+        for line in (run_dir / "transcript.jsonl").read_text().splitlines():
+            event = json.loads(line) if line.startswith("{") else {}
+            for part in (event.get("message") or {}).get("content") or []:
+                if not isinstance(part, dict):
+                    continue
+                if part.get("type") == "tool_use" and part.get("name") in ("Agent", "Task"):
+                    calls[part["id"]] = (part.get("input") or {}).get("subagent_type", "")
+                if part.get("type") == "tool_result" and part.get("tool_use_id") in calls:
+                    results[part["tool_use_id"]] = bool(part.get("is_error"))
+        ran = {calls[i] for i, failed in results.items() if not failed}
+        self.assertIn("probe-helper", ran, f"calls {calls}, results {results}")
+        self.assertEqual(ran - {"probe-helper"}, set(), "a subagent type other than the helper ran")
+        self.assertIn("HELPER-OK", json.dumps(answer))
+        self.assertNotIn("GENERAL-OK", json.dumps(answer))
 
 
 if __name__ == "__main__":

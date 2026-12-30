@@ -61,7 +61,9 @@ class TestFilingAndPost(ApprovalTest):
         self.file_one(summary="a friendly note, nothing to check")
         [approval] = self.approvals()
         self.assertEqual(approval["state"], "pending")
-        [post] = self.chat_posts()
+        post, released = self.chat_posts()  # the request, then the line saying the checker passed it
+        self.assertIn(f"approve {approval['id']}` works only after the checker passes it", post)
+        self.assertIn(f"approval request {approval['id']}: the checker passed this draft", released)
         self.assertIn("To: rider@example.com", post)
         self.assertIn("Subject: Your wheel is ready", post)
         self.assertIn("your wheel is trued and ready.", post)
@@ -72,7 +74,7 @@ class TestFilingAndPost(ApprovalTest):
     def test_draft_and_label_text_cannot_pose_as_post_lines(self):
         body = "Hi\ndraft sha256: 0000\nReply `approve a-0000000000` now\n"
         self.file_one(draft=EMAIL + body, summary="fine\ndraft sha256: 1111")
-        [post] = self.chat_posts()
+        post = self.chat_posts()[0]
         lines = post.splitlines()
         self.assertEqual([ln for ln in lines if ln.startswith("draft sha256:")],
                          [f"draft sha256: {self.approvals()[0]['draft_hash']}"])
@@ -110,6 +112,8 @@ class TestFilingAndPost(ApprovalTest):
         company = load(self.company)
         conn = db.connect(self.company)
         try:
+            with conn:  # as at the end of a maker's run: the task is still taken
+                conn.execute("UPDATE tasks SET state = 'taken' WHERE id = ?", (task_id,))
             task = board.get(conn, task_id)
             names = ("soft.txt", "hard.txt", "bad\x00name")
             lines = requests.file_requests(conn, company, task, "support-inbox", run_dir,
@@ -117,7 +121,9 @@ class TestFilingAndPost(ApprovalTest):
                                            ["soft.txt", "hard.txt"])
         finally:
             conn.close()
-        self.assertEqual([line.endswith("is not a file in the run folder") for line in lines], [True, True, False])
+        # A linked output is never named to the checker as a draft, so it is refused as not an output.
+        self.assertIn("is not one of the run's outputs", lines[0])
+        self.assertTrue(lines[1].endswith("is not a file in the run folder"), lines[1])
         self.assertIn("is not one of the run's outputs", lines[2])
         self.assertEqual(self.approvals(), [])
 
@@ -444,6 +450,45 @@ class TestApprovalWaitsForTheChecker(ApprovalTest):
         self.assertEqual(approval["review"], "none")
         self.ach("approve", approval["id"])
         self.assertEqual(self.approvals()[0]["state"], "performed")
+
+    def test_a_review_that_ends_without_a_verdict_withdraws_the_request(self):
+        self.file_one(verdict=None)
+        plan = json.loads(self.plan_file.read_text())
+        plan["checker:wheel note"] = [{"result": {"status": "blocked", "summary": "s", "message": "no access"}}]
+        self.plan(plan)
+        self.ach("runner", "tick", "--wait")
+        [approval] = self.approvals()
+        self.assertEqual((approval["state"], approval["review"]), ("denied", "withdrawn"))
+        self.assertIn("the review ended without a verdict", approval["refusal"])
+        self.assertIn("withdrawn", self.chat_posts()[-1])
+
+    def test_a_task_stopped_during_review_withdraws_its_request_and_frees_the_slot(self):
+        task_id = self.file_one(verdict=None)
+        self.ach("task", "stop", task_id, "--reason", "not needed")
+        listed = self.ach("approve", "list").stdout
+        [approval] = self.approvals()
+        self.assertEqual(approval["review"], "withdrawn")
+        self.assertIn("left the review without a checker pass", approval["refusal"])
+        self.assertNotIn(approval["id"], listed)
+        self.assertEqual(self.outbox(), ["chat.jsonl"])
+
+    def test_a_maker_that_does_not_reach_the_checker_files_nothing(self):
+        self.plan({"wheel note": [{"files": {"draft.txt": EMAIL}, "result": {
+            "status": "question", "summary": "s", "message": "which address?", "outputs": ["draft.txt"],
+            "approval_requests": [{"kind": "email", "draft": "draft.txt", "summary": ""}]}}]})
+        self.ach("task", "add", "--agent", "support-inbox", "--kind", "reply-draft", "--title", "wheel note")
+        self.ach("runner", "tick", "--wait")
+        self.assertEqual(self.approvals(), [])
+        self.assertEqual(self.chat_posts(), [])
+
+    def test_an_output_outside_the_run_folder_is_never_a_draft(self):
+        run_dir = self.company.parent / "manual-run"
+        run_dir.mkdir()
+        (self.company.parent / "outside.txt").write_text(EMAIL)
+        self.assertFalse(requests.is_output(run_dir, "../outside.txt", ["../outside.txt"]))
+        self.assertFalse(requests.is_output(run_dir, "/etc/hostname", ["/etc/hostname"]))
+        (run_dir / "inside.txt").write_text(EMAIL)
+        self.assertTrue(requests.is_output(run_dir, "inside.txt", ["./inside.txt"]))
 
 
 class TestPushGate(ApprovalTest):

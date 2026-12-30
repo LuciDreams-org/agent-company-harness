@@ -190,7 +190,8 @@ def add_tools(agent_text: str, tools: tuple[str, ...]) -> str:
         if line == "---":
             break
         if line.startswith("tools:"):
-            have = [t.strip() for t in line[len("tools:"):].split(",") if t.strip()]
+            # Commas inside parentheses belong to one entry: `Agent(code-explorer, test-runner)`.
+            have = [t.strip() for t in re.findall(r"[^,(]+(?:\([^)]*\))?", line[len("tools:"):]) if t.strip()]
             lines[i] = "tools: " + ", ".join(have + [t for t in tools if t not in have])
             return "\n".join(lines)
     raise IntegrationError("the agent file has no tools line to add to")

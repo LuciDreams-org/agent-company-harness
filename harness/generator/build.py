@@ -44,6 +44,10 @@ def tools_of(company: Company, agent: Agent) -> list[str]:
     mode full). Send tools are never listed: sending goes through the approval program."""
     tools = list(BASE_TOOLS)
     for tool in agent.tools:
+        if tool == "Agent" and agent.helpers:
+            # `Agent(<helpers>)`: an agent run as the main thread (`claude -p --agent`) may then start only
+            # these helpers, no built-in or other subagent type (Claude Code sub-agents documentation).
+            tool = f"Agent({', '.join(h.name for h in agent.helpers)})"
         if tool not in tools:
             tools.append(tool)
     for use in agent.services:
@@ -74,6 +78,8 @@ def _check_agent(company: Company, agent: Agent) -> None:
         raise CompanyError(f"agent {agent.name}: only {DEVELOPER} may have helpers")
     if agent.helpers and "Agent" not in agent.tools:
         raise CompanyError(f"agent {agent.name}: helpers need the Agent tool")
+    if "Agent" in agent.tools and not agent.helpers:  # a bare Agent tool would start any subagent type
+        raise CompanyError(f"agent {agent.name}: the Agent tool needs at least one helper; it starts only those")
     _check_tools(company, f"agent {agent.name}", tools_of(company, agent), may_start_agents=agent.name == DEVELOPER)
     for use in agent.services:
         service = company.services[use.name]
