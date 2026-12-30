@@ -161,3 +161,25 @@ one:
 3. Do what it printed. Then, from `<company>`: `harness/bin/ach gen` and `harness/bin/ach-check`. Then resume the jobs.
 4. Undo: run `bin/ach-update <company>` from the checkout of the old version. If an update stops halfway,
    the next `ach-update` puts the old copy back first.
+
+## 7. Approver agents
+
+An approver agent answers some approval requests before an owner does (`docs/DESIGN.md`, section 17).
+It is off until the table says `agent_approval = true` and names a row. Start small.
+
+| # | Hand to an approver agent first | Keep with the owners |
+|---|---|---|
+| 1 | Kinds that are low-risk and easy to undo: an internal note, a draft post that can be deleted within minutes. | Anything that moves money, signs, deletes, deploys or changes access (`invoice`, `payment`, `payroll`, `bank-write`, `contract`, `crm-delete`, `deploy`, `merge-main`, `credentials`). Tier 3 kinds can never be handed over. |
+| 2 | One kind from one requesting agent (`for = [...]`), with a small `daily_limit` such as 3. | Emails to customers or partners until the approver's answers have matched the owners' for some weeks. |
+| 3 | A `wait_minutes` long enough for an owner to see the chat line and reply `deny <id>`, such as 30. | Kinds whose effect cannot be called back once done. |
+
+Steps:
+
+1. Pick the approver: a roster agent that did not make the work (not the checker, not the requesting
+   agent). Its role file should say what it approves and when it sends a request to an owner.
+2. Add the row and `agent_approval = true` to `company.toml`, then `harness/bin/ach company check`.
+3. Add the `agent-approvals` job (it is in `examples/blank/jobs.toml`) to the scheduler.
+4. Read part 11 of the daily report each day. An owner can answer any request at any time, and an
+   owner's deny wins while the action is not carried out.
+5. Undo: `agent_approval = false` turns every row off at once. An agent's approval that is not carried
+   out yet then goes back to the owners on the next pass.

@@ -125,6 +125,15 @@ built from made-up records (`python3 -m harness.testing.sample_state <copy of ex
 
 ![The owner page of the made-up example company](docs/pictures/owner-page.png)
 
+## Approver agents
+
+By default only an owner answers an approval request. The company table may hand one kind of request
+to an approver agent, which then answers first: approve, deny, or "send to an owner". It is off until
+`company.toml` says `agent_approval = true` and has a `[[approvals.approver]]` row. An owner can still
+answer any request, and an owner's deny wins until the action is carried out. No agent answers its own
+request, and an approver's own requests always go to the owners. Rules: `docs/DESIGN.md` section 17.
+What to hand over first: `docs/GO-LIVE.md` section 7.
+
 Decisions taken where the design left a choice are in `docs/DECISIONS.md`.
 
 License: MIT. Parts are adapted from the SDD harness with its maintainer's permission: see `NOTICE`.

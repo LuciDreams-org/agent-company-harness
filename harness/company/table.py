@@ -87,6 +87,22 @@ class Owner:
     chat_users: tuple[str, ...]
 
 
+@dataclass(frozen=True)
+class Approver:
+    """One `[[approvals.approver]]` row: `agent` may answer requests of `kind` (from the agents in
+    `requesters`, or from every agent when that is empty) before an owner does (design section 17)."""
+    kind: str
+    agent: str
+    requesters: tuple[str, ...]
+    daily_limit: int
+    wait_minutes: int
+
+
+MAX_APPROVER_DAILY_LIMIT = 100
+MAX_APPROVER_WAIT_MINUTES = 1440
+DEFAULT_APPROVER_WAIT_MINUTES = 10
+
+
 @dataclass
 class Company:
     root: Path
@@ -112,7 +128,21 @@ class Company:
     phone_width: int
     pass_env: tuple[str, ...] = ()  # extra environment names a run may see (for example a model login)
     blocked_paths: tuple[str, ...] = ()  # more paths no agent may open with Read or Edit
+    agent_approval: bool = False  # the one switch: false turns every approver row off at once
+    approvers: tuple[Approver, ...] = ()
     raw: dict = field(repr=False, default_factory=dict)
+
+    def approver_for(self, kind: str, requester: str) -> Approver | None:
+        """The row that hands this kind, from this agent, to an approver agent: a row naming the agent wins
+        over a row for every agent. None when agent approval is off or no row matches."""
+        if not self.agent_approval:
+            return None
+        rows = [a for a in self.approvers if a.kind == kind]
+        return (next((a for a in rows if requester in a.requesters), None)
+                or next((a for a in rows if not a.requesters), None))
+
+    def is_approver(self, agent: str) -> bool:
+        return any(a.agent == agent for a in self.approvers)
 
     @property
     def state(self) -> Path:
@@ -273,6 +303,54 @@ def _agent(data: dict) -> Agent:
     )
 
 
+def _approvers(approvals: dict, agents: dict[str, Agent]) -> tuple[bool, tuple[Approver, ...]]:
+    """`agent_approval` and the `[[approvals.approver]]` rows, checked against the roster (design section 17).
+    Refused: an unknown or checker approver, an approver in its own `for` list, a second row for the same
+    kind and requester, and a limit out of range."""
+    switch = approvals.get("agent_approval", False)
+    if not isinstance(switch, bool):
+        raise CompanyError("[approvals] agent_approval must be true or false")
+    rows = approvals.get("approver", [])
+    if not isinstance(rows, list):
+        raise CompanyError("[approvals] approver must be a list of [[approvals.approver]] rows")
+    found: list[Approver] = []
+    seen: set[tuple[str, str]] = set()
+    for number, row in enumerate(rows, start=1):
+        where = f"[[approvals.approver]] row {number}"
+        row = _table(row, where)
+        unknown = sorted(set(row) - {"kind", "agent", "for", "daily_limit", "wait_minutes"})
+        if unknown:
+            raise CompanyError(f"{where}: unknown field {unknown[0]!r}")
+        kind, agent = _str(row, "kind", where), _str(row, "agent", where)
+        if not re.fullmatch(r"[a-z][a-z0-9-]*", kind):
+            raise CompanyError(f"{where}: kind {kind!r} is not a plain lower-case kind name")
+        if agent not in agents:
+            raise CompanyError(f"{where}: unknown agent {agent}")
+        if agent == "checker":
+            raise CompanyError(f"{where}: the checker reviews the work it would approve, so it cannot approve")
+        requesters = _strs(row, "for", where)
+        for name in requesters:
+            if name not in agents:
+                raise CompanyError(f"{where}: unknown agent {name} in for")
+        if agent in requesters:
+            raise CompanyError(f"{where}: {agent} would approve its own requests")
+        if "daily_limit" not in row:
+            raise CompanyError(f"{where}: daily_limit is needed (a number of answers a day)")
+        limit = _int(row["daily_limit"], f"{where} daily_limit")
+        if not 1 <= limit <= MAX_APPROVER_DAILY_LIMIT:
+            raise CompanyError(f"{where}: daily_limit must be 1 to {MAX_APPROVER_DAILY_LIMIT}")
+        wait = _int(row.get("wait_minutes", DEFAULT_APPROVER_WAIT_MINUTES), f"{where} wait_minutes")
+        if not 0 <= wait <= MAX_APPROVER_WAIT_MINUTES:
+            raise CompanyError(f"{where}: wait_minutes must be 0 to {MAX_APPROVER_WAIT_MINUTES}")
+        for name in requesters or ("*",):
+            if (kind, name) in seen:
+                raise CompanyError(f"{where}: a second approver for kind {kind}"
+                                   + (f" and agent {name}" if name != "*" else ""))
+            seen.add((kind, name))
+        found.append(Approver(kind, agent, requesters, limit, wait))
+    return switch, tuple(found)
+
+
 def load(root: Path) -> Company:
     root = Path(root).resolve()
     table_file = root / "company.toml"
@@ -326,7 +404,8 @@ def load(root: Path) -> Company:
     if not isinstance(tiers, dict) or not all(
             isinstance(v, int) and not isinstance(v, bool) and 0 <= v <= 3 for v in tiers.values()):
         raise CompanyError("[approvals] tiers must map action kinds to 0, 1, 2 or 3")
-    runner = _table(raw.get("runner", {}), "[runner]")
+    agent_approval, approvers = _approvers(approvals, agents)
+    runner =_table(raw.get("runner", {}), "[runner]")
     agent_command = runner.get("agent_command", DEFAULT_AGENT_COMMAND)
     if os.environ.get("ACH_AGENT_COMMAND"):  # for tests and dry runs: a JSON list that replaces the command
         try:
@@ -383,6 +462,15 @@ def load(root: Path) -> Company:
         phone_width=_int(site.get("phone_width", 390), "[site_check] phone_width"),
         pass_env=pass_env,
         blocked_paths=_blocked_paths(info, "[company]"),
+        agent_approval=agent_approval,
+        approvers=approvers,
         raw=raw,
     )
+    # Imported here, not at the top: tiers reads this module's Company.
+    from harness.approvals import tiers
+    for row in approvers:
+        if tiers.tier(company, row.kind) == tiers.BLOCKED:
+            raise CompanyError(f"[[approvals.approver]]: kind {row.kind} is blocked (tier 3); no agent approves it")
+        if row.kind not in company.approvals_enabled:
+            raise CompanyError(f"[[approvals.approver]]: kind {row.kind} is not on the enabled list")
     return company

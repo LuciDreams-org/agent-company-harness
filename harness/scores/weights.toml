@@ -19,3 +19,4 @@ approval_withdrawn = -0.25   # an approval request withdrawn
 repeated_failed_call = -0.5  # the same failed tool call again
 failed_job = -1.0            # a failed scheduled job the agent owns
 corrected_again = -3.0       # an owner had to correct or explain the same thing again (the strongest drain)
+approval_overruled = -2.0    # an owner overruled this agent's answer as an approver agent

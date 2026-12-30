@@ -14,6 +14,10 @@
 | 10 | `repeated_failed_call` | `tool_failure` of the agent with the same call signature as an earlier one of the agent |
 | 11 | `failed_job` | `job_failure` of a job the agent owns (jobs file) |
 | 12 | `corrected_again` | owner `correction` for the agent that names a note or rule it already held (`again`) |
+| 13 | `approval_overruled` | owner `approval` record that overrules an approver agent's answer, for that approver (design section 17) |
+
+An approver agent's answer that an owner later overruled or answered again, or that was taken back to the
+owners, does not count for the maker: the owner's answer does.
 """
 
 from __future__ import annotations
@@ -59,7 +63,12 @@ def count(company: Company, since_day: str = "") -> Days:
     roster = set(company.agents)
     seen_calls: set[tuple[str, str]] = set()
     days: Days = defaultdict(lambda: defaultdict(Counter))
-    for r in records.read(company.root):
+    found_records = list(records.read(company.root))
+    overruled = {str(r["detail"].get("approval_id", "")) for r in found_records
+                 if r.get("kind") == "approval" and isinstance(r.get("detail"), dict)
+                 and (r["detail"].get("overrules") or r["detail"].get("agrees_with")
+                      or r["detail"].get("taken_back"))}
+    for r in found_records:
         day, kind, detail = str(r.get("ts", ""))[:10], r.get("kind"), r.get("detail") or {}
         if not isinstance(detail, dict):
             detail = {}
@@ -80,10 +89,15 @@ def count(company: Company, since_day: str = "") -> Days:
             found.append((task_agent, "to_person"))
         elif kind == "approval":
             ended = r.get("ended")
-            if ended in ("approved", "denied", "withdrawn"):
+            replaced = detail.get("agent_decision") and str(detail.get("approval_id", "")) in overruled
+            if replaced:
+                pass  # the owner's later answer counts for the maker, not the replaced agent answer
+            elif ended in ("approved", "denied", "withdrawn"):
                 found.append((task_agent, f"approval_{ended}"))
             elif ended == "refused" and detail.get("stage") == "filing":
                 found.append((task_agent, "approval_refused"))
+            if isinstance(detail.get("overrules"), str):  # an owner overruled an approver agent (design 17)
+                found.append((detail["overrules"], "approval_overruled"))
         elif kind == "tool_failure":
             agent = str(r.get("who", ""))
             sig = (agent, failures.vendored().signature(str(detail.get("tool", "")), detail.get("input")))

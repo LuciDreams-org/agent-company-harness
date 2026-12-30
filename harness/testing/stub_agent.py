@@ -5,6 +5,8 @@ The plan is a JSON file named by the environment variable ACH_STUB_PLAN:
 
     {"<task title>": [step, step, ...], "checker:<task title>": [step, ...]}
 
+An approver agent's run (its prompt has the line "# Request to answer") uses the key "approver:<task title>".
+
 A step may hold:
     exit      exit code (default 0)
     files     {relative path: text} written into the run folder
@@ -72,6 +74,8 @@ def main() -> int:
     match = re.search(r"^Task t-[0-9a-f]+: (.+)$", prompt, re.M)
     title = match.group(1).strip() if match else ""
     key = f"checker:{title}" if agent == "checker" else title
+    if re.search(r"^# Request to answer$", prompt, re.M):  # an approver agent's run (design section 17)
+        key = f"approver:{title}"
     plan = json.loads(Path(plan_file).read_text(encoding="utf-8")) if plan_file else {}
     steps = plan.get(key) or plan.get("*checker" if agent == "checker" else "*") or [
         {"files": {"out.md": f"work for {title}\n"}, "result": {"status": "done", "summary": "ok",

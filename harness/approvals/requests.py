@@ -73,17 +73,27 @@ def _program_module(company: Company, kind: str):
         raise ApprovalError(f"program for {kind} cannot be loaded: {exc}") from exc
 
 
+def draft_lines(company: Company, kind: str, draft: str) -> list[str]:
+    """What will be done, line by line, as the kind's program shows it (the chat post and the approver
+    agent see the same lines)."""
+    module = _program_module(company, kind)
+    lines = module.post_lines(draft) if hasattr(module, "post_lines") else [draft.rstrip("\n")]
+    return [line for chunk in lines for line in (chunk.split("\n") if chunk else [""])]
+
+
 def post_text(company: Company, approval_id: str, kind: str, agent: str, task_id: str, draft: str, digest: str,
               summary: str, held: bool = False) -> str:
-    module = _program_module(company, kind)
-    answer = (f"This request is {WAITING}: `approve {approval_id}` works only after the checker passes it "
+    answer =(f"This request is {WAITING}: `approve {approval_id}` works only after the checker passes it "
               f"(a chat line says so). `deny {approval_id}` works now." if held
               else f"Reply `approve {approval_id}` or `deny {approval_id}`.")
-    lines = module.post_lines(draft) if hasattr(module, "post_lines") else [draft.rstrip("\n")]
     # Every draft line carries a "| " prefix, so draft text can never pose as the lines around it.
-    shown = [f"| {line}" for chunk in lines for line in (chunk.split("\n") if chunk else [""])]
+    shown = [f"| {line}" for line in draft_lines(company, kind, draft)]
     visible = "".join(c for c in summary if c in "\n\t" or not hidden_characters(c))
     label = " ".join(visible.split())[:SUMMARY_CHARS] or "(none)"
+    row = company.approver_for(kind, agent)
+    first = ([f"Approver agent {row.agent} may answer this first. An owner may answer at any time, and an "
+              "owner's answer wins while the action is not carried out."]
+             if row and not company.is_approver(agent) else [])
     return "\n".join([
         f"Approval request {approval_id}: {kind}, from {agent} (task {task_id})",
         "Exactly what will be done (each line starts with |):",
@@ -91,6 +101,7 @@ def post_text(company: Company, approval_id: str, kind: str, agent: str, task_id
         f"draft sha256: {digest}",
         f"agent's label (not the draft): {label}",
         answer,
+        *first,
     ])
 
 
@@ -328,13 +339,28 @@ def _tell_owners(company: Company, text: str) -> None:
         records.write(company.root, "approval", who="runner", what=f"chat notice failed: {exc}"[:300])
 
 
+AGENT_PREFIX = "agent:"  # `decided_by` of an approver agent's answer (design section 17)
+
+
+def approver_of(approval: dict) -> str:
+    """The approver agent whose answer the request holds now, or empty."""
+    by = approval.get("decided_by") or ""
+    return by.removeprefix(AGENT_PREFIX) if by.startswith(AGENT_PREFIX) else ""
+
+
 def shown_state(approval: dict) -> str:
-    """The state an owner sees: a withdrawn request is stored as denied, a held one as pending."""
+    """The state an owner sees: a withdrawn request is stored as denied, a held one as pending, and an
+    approver agent's answer names the agent."""
     review = approval.get("review", "none")
     if review == "withdrawn":
         return "withdrawn"
     if review == "waiting" and approval["state"] == "pending":
         return WAITING
+    if approval["state"] == "pending" and approval.get("agent_step") == "running":
+        return "with the approver agent"
+    agent = approver_of(approval)
+    if agent and approval["state"] in ("approved", "denied"):
+        return f"{approval['state']} by agent {agent}"
     return approval["state"]
 
 
@@ -415,7 +441,9 @@ def _owner_only(company: Company, who: str) -> None:
 
 
 def decide(conn, company: Company, approval_id: str, *, who: str, approve: bool) -> dict:
-    """The first answer wins. Approving also performs the action, once."""
+    """The first owner answer wins. Approving also performs the action, once. An approver agent's answer
+    does not bind an owner (design section 17): an owner may deny what an agent approved while it is not
+    carried out, approve what an agent denied, or approve what an agent approved to carry it out now."""
     _owner_only(company, who)
     withdraw_stale(conn, company)
     state = "approved" if approve else "denied"
@@ -426,26 +454,42 @@ def decide(conn, company: Company, approval_id: str, *, who: str, approve: bool)
     if current["review"] == "withdrawn":
         why = (current["refusal"] or "withdrawn").removeprefix("withdrawn: ")
         raise ApprovalError(f"request {approval_id} is withdrawn: {why}")
-    # The review condition is in the update itself, so a checker reject between the read and the write wins.
+    agent = approver_of(current)
+    from_state, from_by = "pending", current["decided_by"] or ""
+    if agent and current["state"] in ("approved", "denied") and not (current["state"] == "denied" and not approve):
+        from_state = current["state"]  # an agent's answer an owner changes or carries out
+    # The review, state and answerer conditions are in the update itself, so a checker reject, a perform or
+    # another answer between the read and the write wins.
     review_ok = "review <> 'waiting'" if approve else "review <> 'withdrawn'"
     row = conn.execute(
-        "UPDATE approvals SET state = ?, decided_by = ?, decided_at = ? WHERE id = ? AND state = 'pending' "
-        f"AND {review_ok} RETURNING id", (state, who, _now(), approval_id),
+        "UPDATE approvals SET state = ?, decided_by = ?, decided_at = ? WHERE id = ? AND state = ? "
+        f"AND COALESCE(decided_by, '') = ? AND {review_ok} RETURNING id",
+        (state, who, _now(), approval_id, from_state, from_by),
     ).fetchone()
     if row is None:
         current = get(conn, approval_id)
         raise ApprovalError(f"request {approval_id} is already {shown_state(current)}: the first answer wins")
     approval = get(conn, approval_id)
+    detail: dict = {"approval_id": approval_id}
+    if agent and from_state != "pending":
+        detail["overrules" if from_state != state else "agrees_with"] = agent
     records.write(company.root, "approval", who=who, what=f"{state} {approval['kind']}", task_id=approval["task_id"],
-                  ended=state, detail={"approval_id": approval_id})
+                  ended=state, detail=detail)
     return perform(conn, company, approval_id, who=who) if approve else approval
 
 
 def perform(conn, company: Company, approval_id: str, *, who: str) -> dict:
     _owner_only(company, who)
+    return carry_out(conn, company, approval_id)
+
+
+def carry_out(conn, company: Company, approval_id: str, *, by_agent: str = "") -> dict:
+    """Perform an approved request once. `by_agent`: only when the approval is still that approver
+    agent's answer (the approver pass, after its wait; an owner's deny meanwhile wins)."""
+    guard = " AND decided_by = ?" if by_agent else ""
     row = conn.execute(
         "UPDATE approvals SET state = 'performing' WHERE id = ? AND state = 'approved' AND review IN ('none', 'passed') "
-        "RETURNING id", (approval_id,),
+        f"{guard} RETURNING id", (approval_id, *([AGENT_PREFIX + by_agent] if by_agent else [])),
     ).fetchone()
     if row is None:
         current = get(conn, approval_id)
@@ -481,7 +525,8 @@ def perform(conn, company: Company, approval_id: str, *, who: str) -> dict:
                  "AND state = 'performing'",
                  (done, _now(), approval_id))
     records.write(company.root, "approval", who="runner", what=f"performed: {done}", task_id=approval["task_id"],
-                  ended="performed", detail={"approval_id": approval_id, "outcome": done})
+                  ended="performed", detail={"approval_id": approval_id, "outcome": done,
+                                             "approved_by": approval["decided_by"] or ""})
     return get(conn, approval_id)
 
 

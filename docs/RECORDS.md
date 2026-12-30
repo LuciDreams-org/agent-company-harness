@@ -37,6 +37,8 @@ Details of the memory and skill loop records:
 | 11 | `model_call` | One per model call the harness makes itself outside a run (skill loop, notes promote, role feedback, facts step in an owner session), with `usage` as above; `who` is the job. Written when the model adapter reports usage (the default one does). |
 | 12 | `score` | `type` `brief`: one brief scored by rule (`brief_of` `task` or `helper`, `by`, `to`, `score`, `dims`); `ended` is the score. `type` `trust`: one agent's trust score for a day (`day`, `agent`, `score`, `change`, `raw`, `reasons`), `who` `job:trust-score`. `type` `trust_day`: a day the trust job scored (`day`, `changed`). Information only. |
 
+| 13 | `approval` | Always `approval_id`. An approver agent's answer (`who` is the approver agent, `docs/DESIGN.md` section 17): `agent_decision` (`approve`, `deny` or `owner`), `reason` (one line, the agent's words, or the harness's when `harness_reason` is true), `requester`, `draft_hash` (what was approved), `run_id`, and for an approve `carry_out_after`; an answer that came after the request moved on has `late` and `ended` `ignored`. An owner's answer to a request an approver agent answered has `overrules` or `agrees_with` (the approver's name). A request sent to the owners by a rule has `to_owners` (the reason); one taken back has `taken_back`. A performed request has `outcome` and `approved_by` (`owner:<name>` or `agent:<name>`). The approver's run leaves a `run_end` with `approver_run` and `approval_id`. |
+
 A `note` of layer `correction` also has `agent` (the agent it is for, or empty) and `again` (the note id or
 `role` the agent already held on the matter, `same text` for a repeat of an earlier correction, or empty).
 

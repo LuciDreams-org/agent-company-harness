@@ -12,11 +12,12 @@
 | 8 | Every approval request refused at filing or withdrawn, with its task and reason | `approval` records ended `refused` or `withdrawn` |
 | 9 | Cost per agent, the total, and the three most costly tasks; each figure marked reported, worked out or unknown | `run_end`, `model_call` and `facts` records with usage (`harness/cost`) |
 | 10 | Agents whose trust score fell, with the reason lines (worked out by rule, information only) | `score` records of type `trust` |
+| 11 | What approver agents approved, denied or sent to an owner, with the reason, and owner answers that overruled them | `approval` records with `agent_decision` or `overrules` |
 
 The report ends with one line saying where the owner page is (`ach page`); the report writes the page first.
 A page that cannot be written is said on that line and does not stop the report.
 
-**Window.** Parts 2, 3, 5, 6, 7, 8, 9 and 10 hold every record after the last delivered report, counted by place in
+**Window.** Parts 2, 3, 5, 6, 7, 8, 9, 10 and 11 hold every record after the last delivered report, counted by place in
 the record files (file and line), so records made in the same second as a report are neither lost nor
 shown twice. The first report holds the last 24 hours. Parts 1 and 4 are the state now.
 
@@ -60,7 +61,7 @@ NOTE_LAYERS = ("log", "short", "shared", "skill", "conduct")
 WHO = "job:daily-report"
 TITLES = ("Needs you", "Failed jobs", "Runs", "Changed agent and skill files", "New notes and skill updates",
           "Routing", "Updates that failed their check", "Approval requests refused or withdrawn", "Cost",
-          "Trust scores that fell")
+          "Trust scores that fell", "What approver agents approved and denied")
 TOP_TASKS = 3
 
 
@@ -283,6 +284,27 @@ def trust_fell(found: list[dict]) -> list[str]:
     return lines
 
 
+def agent_answers(found: list[dict]) -> list[str]:
+    """Every answer of an approver agent in the window (approve, deny, sent to an owner) with its reason, and
+    every owner answer that overruled one (design section 17)."""
+    lines = []
+    for r in _of(found, "approval"):
+        detail = r.get("detail") or {}
+        if not isinstance(detail, dict):
+            continue
+        decision = detail.get("agent_decision")
+        if decision and not detail.get("late"):
+            shown = {"approve": "approved", "deny": "denied", "owner": "sent to an owner"}.get(decision, decision)
+            said = "harness" if detail.get("harness_reason") else "its reason"
+            lines.append(f"{r['ts']} {r['who']} {shown} {detail.get('approval_id', '?')} (task "
+                         f"{r.get('task_id') or '?'}, from {detail.get('requester', '?')}); {said}: "
+                         f"{detail.get('reason', '')}")
+        elif detail.get("overrules"):
+            lines.append(f"{r['ts']} {r['who']} overruled {detail['overrules']} on {detail.get('approval_id', '?')}: "
+                         f"{r.get('ended')}")
+    return lines
+
+
 @dataclass
 class Report:
     head: str
@@ -320,7 +342,8 @@ def build(company: Company, now: datetime | None = None) -> Report:
     makers: list[Callable[[], list[str]]] = [
         lambda: needs_you(company, now), lambda: failed_jobs(win.found), lambda: runs(win.found), changes,
         lambda: notes_and_updates(win.found), lambda: routing(win.found), lambda: failed_checks(win.found),
-        lambda: refused_requests(win.found), lambda: costs(company, win.found), lambda: trust_fell(win.found)]
+        lambda: refused_requests(win.found), lambda: costs(company, win.found), lambda: trust_fell(win.found),
+        lambda: agent_answers(win.found)]
     parts, broken = [], []
     for title, make in zip(TITLES, makers, strict=True):
         try:

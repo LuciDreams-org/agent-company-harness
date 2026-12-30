@@ -15,6 +15,18 @@ catchup = false
 autofix = "off"
 
 [[job]]
+name = "agent-approvals"
+owner = "checker"
+desc = "Let approver agents answer the requests the company table hands them; carry out their approvals after the wait. Does nothing while agent approval is off."
+cron = "*/5 * * * *"
+cmd = "harness/bin/ach approve agents"
+managed = true
+criticality = "high"
+timeout = 1800
+catchup = false
+autofix = "off"
+
+[[job]]
 name = "job-failures"
 owner = "ops"
 desc = "Turn failed scheduled jobs into tasks for their owners."

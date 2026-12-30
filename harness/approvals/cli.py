@@ -1,4 +1,7 @@
-"""`ach approve list|show <id>|<id>|perform <id>|resolve <id>`, `ach deny <id>`, `ach gate push --repo <path>`.
+"""`ach approve list|show <id>|<id>|perform <id>|resolve <id>|agents`, `ach deny <id>`, `ach gate push --repo <path>`.
+
+`ach approve agents` is the approver pass (harness/runner/approver.py), run by the scheduler; it answers
+nothing as an owner.
 
 Approval commands take `--as owner:<name>` (default: the first owner). They are refused for anyone who is not
 an owner, and inside an agent run. This is a check in code, not a wall: an agent has no send tools and its
@@ -9,6 +12,7 @@ this one too (plan section 4).
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 from pathlib import Path
 
@@ -41,6 +45,15 @@ def cmd_approve(args: argparse.Namespace) -> int:
         if args.target == "list":
             for approval in requests.list_pending(conn, company):
                 print(_show(approval))
+            return 0
+        if args.target == "agents":  # the approver pass (a scheduled job, not an owner's answer)
+            from harness.runner import approver  # here: the runner imports this package
+
+            if os.environ.get(requests.RUN_MARKER):
+                print("ach approve agents: refused inside an agent run", file=sys.stderr)
+                return 1
+            for line in approver.run_pass(company.root):
+                print(line)
             return 0
         who = _who(company, args)
         if args.target == "perform":
@@ -105,7 +118,8 @@ def cmd_gate(args: argparse.Namespace) -> int:
 
 def register(subparsers: argparse._SubParsersAction) -> None:
     approve = subparsers.add_parser("approve", help="list, show, approve or perform approval requests")
-    approve.add_argument("target", help="list, show, perform, resolve, or a request id to approve")
+    approve.add_argument("target", help="list, show, perform, resolve, agents (the approver pass), or a request "
+                                        "id to approve")
     approve.add_argument("id", nargs="?", default="", help="request id (for show, perform and resolve)")
     approve.add_argument("--outcome", default="", help="resolve: performed or refused")
     approve.add_argument("--reason", default="", help="resolve: what the outside system shows")

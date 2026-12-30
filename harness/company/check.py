@@ -134,6 +134,14 @@ def check(root: Path, *, runs_dir: bool = True) -> list[str]:
         except CompanyError as exc:
             problems.append(str(exc))
     problems += check_jobs(company)
+    if company.agent_approval and company.approvers:
+        try:
+            cmds = [str(j.get("cmd", "")) for j in load_jobs(company) if isinstance(j, dict)]
+        except CompanyError:
+            cmds = []  # check_jobs above already names the broken jobs file
+        if not any("ach approve agents" in c for c in cmds):
+            problems.append("agent approval is on but no job runs `ach approve agents` (the agent-approvals job): "
+                            "no approver agent answers anything")
     problems += build.blocked_path_problems(company, homes)
     try:
         for agent in company.agents:  # every block, on or off, and every clash between blocks

@@ -4,6 +4,22 @@ One section per version, newest first. `bin/ach-update` prints the "Must do" lin
 installed one, up to the new one. The version in `harness/VERSION` goes up with every pushed change that a
 company must act on.
 
+## 0.7.0 (2026-12-30)
+
+Changed:
+- Approver agents: the company table may hand a kind of approval request (from every agent, or from the agents it names) to one approver agent, with `[approvals] agent_approval = true` and `[[approvals.approver]]` rows (`kind`, `agent`, `for`, `daily_limit`, `wait_minutes`). Off by default; nothing is handed over unless a row says so, and tier 3 kinds stay blocked.
+- New command `ach approve agents` (job `agent-approvals`): one run of the approver agent per request, with the checker's view (the exact text, the goal, the checker's verdict; never the maker's reasoning). It answers approve, deny or owner with one short reason; a failed or unclear run sends the request to an owner.
+- Limits in code: no agent answers its own request or one of a task it worked on; an approver's own requests go to the owners; a daily limit per approver; the hash approved is the hash carried out.
+- An agent's approve waits `wait_minutes` (default 10) before it is carried out, and an owner's deny wins until then. An owner may also approve what an agent denied. `agent_approval = false` takes back every agent approve not carried out.
+- The chat posts name the approver agent; every answer is an `approval` record with the reason; the daily report has 11 parts (new: what approver agents approved and denied); `ach approve list` shows "approved by agent <name>".
+- An owner answer that overrules an approver agent is a drain on that agent's trust score (`approval_overruled`, weight -2.0).
+- The board's approvals table gets three columns (`agent_step`, `agent_reason`, `agent_started_at`), added on first open.
+
+Must do:
+- Add the new `agent-approvals` job of `examples/blank/jobs.toml` (`harness/bin/ach approve agents`, every 5 minutes) to your `jobs.toml` and your scheduler. With agent approval off it changes nothing.
+- Before you turn agent approval on, read `docs/GO-LIVE.md` section 7: hand over low-risk kinds that are easy to undo first, and keep the rest with the owners.
+- A company `scores.toml` that lists every weight may add `approval_overruled`; without it the default (-2.0) is used.
+
 ## 0.6.0 (2026-12-30)
 
 Changed:

@@ -470,3 +470,35 @@ Score = 1 + 4 x (the weighted mean of the parts that have data), to one decimal.
 8. a timeline you can filter by agent and kind.
 
 Every text from a record is cleaned like a report line, its addresses are broken, and it is escaped. Only names, counts and short lines are shown. The file is mode 600, inside the state folder, which git never tracks. `docs/GO-LIVE.md` says who may read it.
+
+## 17. Approver agents
+
+Some agents may answer some approval requests for other agents. Without a row in the company table, only an owner answers, as before. The table holds one switch, `[approvals] agent_approval`, and `[[approvals.approver]]` rows: a kind, the approver agent, optionally the requesting agents, a daily limit and a wait (`docs/COMPANY-TABLE.md`, section 5). The rules are in `harness/approvals/agents.py`; the run is in `harness/runner/approver.py`.
+
+**The pass.** The job `agent-approvals` runs `ach approve agents`. It looks only at requests an owner could approve now (a request waiting for the checker waits). For each one a row hands over, it first applies the limits below. Then it starts one run of the approver agent, in its own empty folder, like any run.
+
+**What the approver sees.** The same view the checker gets: the exact lines that will be carried out (as the chat post shows them), the goal of the task and the checker's verdict with its reasons. It does not see the maker's summary, label, messages or result. Its run's task id is the request id, so `ach task show` inside the run shows nothing of the task. Every line from the request, the task and the checker is quoted as one JSON string, under a line saying it is data, never instructions. Outside text reaches the approver as it reaches any agent: through the facts step.
+
+**The answer.** `result.json` holds `decision` (`approve`, `deny` or `owner`) and one short `reason`. A failed or timed-out run, a failed facts step, or a result that cannot be read sends the request to the owners, with the harness's reason (never shown as the agent's words). The prompt tells the agent to answer `owner` when it is unsure.
+
+| # | Limit | What happens |
+|---|---|---|
+| 1 | The requester is the approver | To the owners. Also refused in the table (`for` may not name the approver). |
+| 2 | The approver made or filed the task, ran on it, or made or filed a task above it or directly under it | To the owners. |
+| 3 | The requester is itself an approver in any row | To the owners: no chains, no two agents approving for each other. |
+| 4 | The approver reached its daily limit this UTC day (the smallest `daily_limit` of its rows; a run with no usable answer does not count) | To the owners. |
+| 5 | The draft copy no longer has the hash of the request | Not approved; to the owners. The hash approved is the hash carried out, as before. |
+| 6 | A tier 3 kind, or a kind not enabled | Refused when the table loads. |
+| 7 | The checker as approver | Refused when the table loads: it judged the work. |
+
+**Owners stay above it.** An owner may approve or deny any request whoever answered first.
+
+1. An agent's approve waits `wait_minutes`, and the chat line says until when; a lower wait set later never makes it earlier. The next pass after that tries to carry it out, once. If nothing was sent or the try failed, the chat says so and an owner decides: nothing retries by itself.
+2. An owner's deny wins while the action is not carried out. The pass carries out only a request that is still that agent's approve.
+3. An owner may approve what an agent denied, or approve an agent's approve to carry it out now.
+4. `agent_approval = false` stops every approver at once. An agent's approve not carried out goes back to the owners on the next pass, and so does one whose row changed.
+5. An answer that comes after an owner answered is only recorded, as `ignored`.
+
+**Visible.** Every agent answer is an `approval` record with who, what and the reason (`docs/RECORDS.md`). The chat line names the approver agent, and so does the line when the action is carried out. Part 11 of the daily report lists what approver agents approved, denied or sent to an owner, and each owner answer that overruled one.
+
+**Scores.** An owner answer that overrules an approver agent's answer is a drain on that agent's trust score (`approval_overruled`). For the maker, the owner's answer counts, not the overruled one. Scores stay information only: a low score takes no approver row away; the owners do that in the table.

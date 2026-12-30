@@ -93,7 +93,7 @@ class TestHomesAndJobs(unittest.TestCase):
 
     def test_every_example_job_command_exists(self):
         jobs = check.load_jobs(load(self.company))
-        self.assertEqual(len(jobs), 18)  # 17, and the daily trust score (round 9)
+        self.assertEqual(len(jobs), 19)  # 17, the daily trust score and the approver pass
         (self.company / "scripts" / "stock-sync.sh").unlink()
         self.assertTrue(any("scripts/stock-sync.sh" in p for p in self.problems()))
 

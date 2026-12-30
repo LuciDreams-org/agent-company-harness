@@ -40,6 +40,7 @@ LABELS = {
     "approval_withdrawn": "approval request withdrawn", "repeated_failed_call": "same failed tool call again",
     "failed_job": "owned scheduled job failed",
     "corrected_again": "owner had to correct or explain the same thing again",
+    "approval_overruled": "an owner overruled its answer as an approver agent",
 }
 MARK = "worked out by rule, not judged; information only"
 MAX_WEIGHT = 20  # a weight or day cap above it would make the cap meaningless
