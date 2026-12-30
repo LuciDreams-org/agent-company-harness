@@ -25,5 +25,5 @@ def perform(company: Company, approval: dict, draft: str) -> str:
     spec = company.adapters.get("poster")
     if not spec:
         raise ValueError("no poster adapter in [adapters]")
-    post_id = load_adapter(spec).post(company.root, approval["id"], draft.strip())
+    post_id = load_adapter(spec, company.root).post(company.root, approval["id"], draft.strip())
     return f"posted as {post_id}"

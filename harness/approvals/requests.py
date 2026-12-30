@@ -199,7 +199,7 @@ def file_request(conn, company: Company, task: dict, agent: str, run_dir: Path, 
         spec = company.adapters.get("chat", "")
         if not spec:
             raise ApprovalError("no chat adapter in [adapters]")
-        load_adapter(spec).post(company.root, text)
+        load_adapter(spec, company.root).post(company.root, text)
     except Exception as exc:  # noqa: BLE001 (the request stays pending and on the "needs you" list)
         records.write(company.root, "approval", who="runner", what=f"chat post failed: {exc}"[:300],
                       task_id=task["id"], ended="pending", detail={"approval_id": approval_id})
@@ -323,7 +323,7 @@ def _tell_owners(company: Company, text: str) -> None:
     try:
         spec = company.adapters.get("chat", "")
         if spec:
-            load_adapter(spec).post(company.root, text)
+            load_adapter(spec, company.root).post(company.root, text)
     except Exception as exc:  # noqa: BLE001 (a notice only; the state change already happened)
         records.write(company.root, "approval", who="runner", what=f"chat notice failed: {exc}"[:300])
 
@@ -460,7 +460,7 @@ def perform(conn, company: Company, approval_id: str, *, who: str) -> dict:
         data = copy.read_bytes() if copy.is_file() and not copy.is_symlink() else b""
         if hashlib.sha256(data).hexdigest() != approval["draft_hash"]:  # one read: the bytes checked are the bytes sent
             raise ApprovalError("the draft changed after it was requested")
-        program = load_adapter(company.adapters[approval["kind"]])
+        program = load_adapter(company.adapters[approval["kind"]], company.root)
     except Exception as exc:  # noqa: BLE001 (nothing ran: a refusal)
         return _refuse(conn, company, approval, exc)
     try:

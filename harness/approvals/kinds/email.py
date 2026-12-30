@@ -73,5 +73,5 @@ def perform(company: Company, approval: dict, draft: str) -> str:
     spec = company.adapters.get("sender")
     if not spec:
         raise ValueError("no sender adapter in [adapters]")
-    load_adapter(spec).send(company.root, approval["id"], to, subject, body)
+    load_adapter(spec, company.root).send(company.root, approval["id"], to, subject, body)
     return f"email sent to {', '.join(to)}"

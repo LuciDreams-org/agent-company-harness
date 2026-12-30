@@ -701,9 +701,32 @@ class TestCompanyAdapters(ApprovalTest):
         self.assertTrue(hasattr(real_json, "dumps"))
         self.assertTrue(hasattr(module, "Sender"))
         self.assertTrue(module.__name__.startswith("ach_company_adapters."))
-        for bad in ("adapters.link", "adapters.../evil", "adapters.sub.mod", "adapters.Missing"):
+        for bad in ("adapters.link", "adapters.../evil", "adapters.sub.mod", "adapters.Missing",
+                    "adapters.__init__", "adapters._hidden"):
             with self.subTest(bad=bad), self.assertRaises(ImportError):
                 proofs.import_adapter_module(bad, self.company)
+
+    def test_a_linked_adapters_folder_is_refused_even_inside_the_company(self):
+        from harness import proofs
+
+        (self.company / "memory" / "x").mkdir(parents=True)  # a folder agents may write to
+        (self.company / "memory" / "x" / "chat.py").write_text(COMPANY_CHAT)
+        (self.company / "adapters").symlink_to(self.company / "memory" / "x")
+        with self.assertRaises(ImportError):
+            proofs.import_adapter_module("adapters.chat", self.company)
+
+    def test_each_company_gets_its_own_file_and_an_edit_is_loaded_again(self):
+        from harness import proofs
+
+        other = self.company.parent / "other-company"
+        for root, word in ((self.company, "first"), (other, "second")):
+            (root / "adapters").mkdir(parents=True)
+            (root / "adapters" / "mine.py").write_text(f"WORD = {word!r}\n")
+        self.assertEqual(proofs.import_adapter_module("adapters.mine", self.company).WORD, "first")
+        self.assertEqual(proofs.import_adapter_module("adapters.mine", other).WORD, "second")
+        self.assertEqual(proofs.import_adapter_module("adapters.mine", self.company).WORD, "first")
+        (self.company / "adapters" / "mine.py").write_text("WORD = 'edited, longer'\n")
+        self.assertEqual(proofs.import_adapter_module("adapters.mine", self.company).WORD, "edited, longer")
 
 
 class TestPushGate(ApprovalTest):

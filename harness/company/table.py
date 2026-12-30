@@ -360,9 +360,4 @@ def load(root: Path) -> Company:
         pass_env=pass_env,
         raw=raw,
     )
-    # From now on `adapters.<name>` in [adapters] is this company's own file adapters/<name>.py. Imported
-    # here, not at the top: the table module stays free of harness imports.
-    from harness import proofs
-
-    proofs.use_company(root)
     return company

@@ -161,12 +161,12 @@ def main(argv: list[str] | None = None) -> int:
         print("ach-check: --skip-runs-dir is for company mode only", file=sys.stderr)
         return 1
 
-    if (args.real or args.browser) and (args.company or installed()):
+    if (args.real or args.browser) and company_mode:
         print("ach-check: the real-run and browser suites run from a checkout of the harness repository, "
               "not in company mode", file=sys.stderr)
         return 1
-    if args.company or installed():
-        company = (args.company or ROOT.parent).resolve()
+    if company_mode:
+        company =(args.company or ROOT.parent).resolve()
         if not (company / "company.toml").is_file():
             print(f"ach-check: {company} has no company.toml", file=sys.stderr)
             return 1

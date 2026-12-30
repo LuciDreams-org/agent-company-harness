@@ -60,8 +60,8 @@ class TestClaudeModel(CompanyTest):
 
     def test_example_company_uses_the_fake(self):
         co = load(self.company)
-        self.assertIsInstance(model.adapter(dict(co.adapters)), FakeModel)
-        self.assertIsInstance(model.adapter({}), model.ClaudeModel)
+        self.assertIsInstance(model.adapter(dict(co.adapters), co.root), FakeModel)
+        self.assertIsInstance(model.adapter({}, co.root), model.ClaudeModel)
 
 
 class TestAnswers(unittest.TestCase):

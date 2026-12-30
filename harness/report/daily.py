@@ -324,7 +324,7 @@ def _run(company: Company, now: datetime, post: bool) -> tuple[list[str], int]:
         posted_ok = True
     else:
         try:
-            load_adapter(company.adapters["chat"]).post(company.root, post_text(report, rel))
+            load_adapter(company.adapters["chat"], company.root).post(company.root, post_text(report, rel))
             said.append("posted through the chat adapter")
             posted_ok = True
         except Exception as exc:  # noqa: BLE001 (the saved file is still there; the next report retries)

@@ -91,12 +91,12 @@ class ClaudeModel:
         return final_text(proc.stdout)
 
 
-def adapter(adapters: dict[str, str]) -> object:
-    return load_adapter(adapters.get("model") or DEFAULT_SPEC)
+def adapter(adapters: dict[str, str], company_root: Path) -> object:
+    return load_adapter(adapters.get("model") or DEFAULT_SPEC, company_root)
 
 
 def ask(company_root: Path, adapters: dict[str, str], prompt: str) -> str:
-    answer = adapter(adapters).ask(Path(company_root), prompt)
+    answer = adapter(adapters, company_root).ask(Path(company_root), prompt)
     if not isinstance(answer, str):
         raise ModelError("the model adapter must return text")
     return answer

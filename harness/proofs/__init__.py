@@ -102,36 +102,32 @@ def run_command_check(command: list[str], ctx: CheckContext) -> str:
 
 COMPANY_PREFIX = "adapters."  # `adapters.<name>` is the company's own file `<company>/adapters/<name>.py`
 COMPANY_PACKAGE = "ach_company_adapters"  # where a company module is registered: a name nothing else uses
-_company_root: Path | None = None
 
 
-def use_company(root: Path) -> None:
-    """Called when the company table is loaded: `adapters.<name>` modules come from this folder from now on."""
-    global _company_root
-    _company_root = Path(root).resolve()
+def import_adapter_module(module_name: str, company_root: Path) -> object:
+    """Import the module of an adapter spec, for the company in `company_root` (always given by the caller,
+    from the company it holds: no process-wide company).
 
-
-def import_adapter_module(module_name: str, company_root: Path | None = None) -> object:
-    """Import the module of an adapter spec.
-
-    `adapters.<name>` is the company's own adapter: the file `<company>/adapters/<name>.py`, loaded by its
-    path and registered as `ach_company_adapters.<name>`. The company folder is never put on the import
-    path, so a company file can never replace a harness module or a standard library module of the same
-    name, and one company's module never meets another's. Any other name is a normal import (the harness,
-    the standard library, installed packages)."""
+    `adapters.<name>` is the company's own adapter: the file `<company>/adapters/<name>.py` (neither the
+    folder nor the file may be a link), loaded by its path and registered under a private name
+    (`ach_company_adapters.<folder hash>.<name>.<file state>`, so an edited file is loaded again). The
+    company folder is never put on the harness's import path, so no company file is found in place of a
+    harness or standard library module of the same name. Code inside an adapter is the company's own and
+    runs with the harness's rights. Any other name is a normal import (the harness, the standard library,
+    installed packages)."""
     if not module_name.startswith(COMPANY_PREFIX):
         return importlib.import_module(module_name)
     name = module_name[len(COMPANY_PREFIX):]
-    root = Path(company_root).resolve() if company_root else _company_root
-    if root is None:
-        raise ImportError(f"{module_name}: no company folder is known yet")
-    if not re.fullmatch(r"[a-z_][a-z0-9_]*", name):
+    root = Path(company_root).resolve()
+    if not re.fullmatch(r"[a-z][a-z0-9_]*", name):
         raise ImportError(f"{module_name}: a company adapter is one file, adapters/<lower_case_name>.py")
-    folder = (root / "adapters").resolve()
+    folder = root / "adapters"
     path = folder / f"{name}.py"
-    if folder.is_symlink() or path.is_symlink() or not path.is_file() or not path.resolve().is_relative_to(root):
+    if folder.is_symlink() or path.is_symlink() or not folder.is_dir() or not path.is_file():
         raise ImportError(f"{module_name}: no file adapters/{name}.py in {root} (links are refused)")
-    key = f"{COMPANY_PACKAGE}.{hashlib.sha256(str(root).encode()).hexdigest()[:12]}.{name}"
+    state = path.stat()
+    key = (f"{COMPANY_PACKAGE}.{hashlib.sha256(str(root).encode()).hexdigest()[:12]}.{name}."
+           f"m{state.st_mtime_ns}s{state.st_size}")
     if key in sys.modules:
         return sys.modules[key]
     spec = importlib.util.spec_from_file_location(key, path)
@@ -147,7 +143,7 @@ def import_adapter_module(module_name: str, company_root: Path | None = None) ->
     return module
 
 
-def load_adapter(spec: str, company_root: Path | None = None) -> object:
+def load_adapter(spec: str, company_root: Path) -> object:
     """`module:attribute` from the company table's [adapters]. A class is made into an object."""
     module_name, _, attribute = spec.partition(":")
     if not module_name or not attribute:
@@ -169,7 +165,7 @@ def post_live(ctx: CheckContext) -> str:
     spec = ctx.adapters.get("poster")
     if not spec:
         raise ProofError("post-live needs a poster adapter in [adapters]")
-    return PASS if load_adapter(spec).post_loads(post_id) else FAIL
+    return PASS if load_adapter(spec, ctx.company).post_loads(post_id) else FAIL
 
 
 PNG_MAGIC = b"\x89PNG\r\n\x1a\n"

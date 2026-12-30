@@ -8,7 +8,8 @@ company must act on.
 
 Changed:
 - `harness/bin/ach-check` in company mode takes `--skip-runs-dir` and passes it on to the company check; its line then says the runs folder check was skipped and that real runs in the folder load the rules files above it. The default stays strict.
-- A company's own adapter can live in the company folder: the file `adapters/<name>.py`, named `adapters.<name>:<attribute>` in `[adapters]`. It is loaded by its path and can never replace a harness or standard library module.
+- A company's own adapter can live in the company folder: the file `adapters/<name>.py`, named `adapters.<name>:<attribute>` in `[adapters]`. It is loaded by its path (links refused), never through the import path, so no company file is found in place of a harness or standard library module.
+- A program that calls `harness.proofs.load_adapter` or `harness.model.adapter` itself must now pass the company folder as well.
 
 Must do:
 - If you wrapped `ach-check` to skip the runs folder check, drop the wrapper and use `harness/bin/ach-check --skip-runs-dir`.
