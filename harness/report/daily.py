@@ -9,8 +9,9 @@
 | 5 | Every new note, and every skill update with the result of its same-night check | `note` and `skill_update` records |
 | 6 | Routing decisions and savings | `routing` records (written when the router is on) |
 | 7 | Every update that failed its check | `skill_update` records with check `fail` |
+| 8 | Every approval request refused at filing or withdrawn, with its task and reason | `approval` records ended `refused` or `withdrawn` |
 
-**Window.** Parts 2, 3, 5, 6 and 7 hold every record after the last delivered report, counted by place in
+**Window.** Parts 2, 3, 5, 6, 7 and 8 hold every record after the last delivered report, counted by place in
 the record files (file and line), so records made in the same second as a report are neither lost nor
 shown twice. The first report holds the last 24 hours. Parts 1 and 4 are the state now.
 
@@ -53,7 +54,7 @@ LINE_CHARS = 300
 NOTE_LAYERS = ("log", "short", "shared", "skill", "conduct")
 WHO = "job:daily-report"
 TITLES = ("Needs you", "Failed jobs", "Runs", "Changed agent and skill files", "New notes and skill updates",
-          "Routing", "Updates that failed their check")
+          "Routing", "Updates that failed their check", "Approval requests refused or withdrawn")
 
 
 def plain(line: str) -> str:
@@ -226,6 +227,13 @@ def failed_checks(found: list[dict]) -> list[str]:
             if (r.get("detail") or {}).get("check") == "fail"]
 
 
+def refused_requests(found: list[dict]) -> list[str]:
+    """Approval requests refused at filing or withdrawn (by the checker, an unfinished review or a refused
+    twin), each with its task and reason: the owner learns that an action was not filed."""
+    return [f"{r['ts']} task {r.get('task_id') or '?'}: {r['what']}" for r in _of(found, "approval")
+            if r.get("ended") in ("refused", "withdrawn")]
+
+
 @dataclass
 class Report:
     head: str
@@ -259,7 +267,8 @@ def build(company: Company, now: datetime | None = None) -> Report:
 
     makers: list[Callable[[], list[str]]] = [
         lambda: needs_you(company, now), lambda: failed_jobs(win.found), lambda: runs(win.found), changes,
-        lambda: notes_and_updates(win.found), lambda: routing(win.found), lambda: failed_checks(win.found)]
+        lambda: notes_and_updates(win.found), lambda: routing(win.found), lambda: failed_checks(win.found),
+        lambda: refused_requests(win.found)]
     parts, broken = [], []
     for title, make in zip(TITLES, makers, strict=True):
         try:

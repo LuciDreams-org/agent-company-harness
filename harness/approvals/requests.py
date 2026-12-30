@@ -121,8 +121,9 @@ def is_output(run_dir: Path, draft_name: str, outputs: list[str]) -> bool:
 
 
 def file_request(conn, company: Company, task: dict, agent: str, run_dir: Path, request: object,
-                 outputs: list[str]) -> str:
-    """File one request from a run result. Returns a line for the task's messages."""
+                 outputs: list[str], filed: list[str] | None = None) -> str:
+    """File one request from a run result. Returns a line for the task's messages; the new id is added to
+    `filed` when given."""
     if not isinstance(request, dict):
         raise ApprovalError("each approval request must be an object")
     kind, draft_name, summary = (request.get(k, "") for k in ("kind", "draft", "summary"))
@@ -178,6 +179,8 @@ def file_request(conn, company: Company, task: dict, agent: str, run_dir: Path, 
         (approval_id, task["id"], agent, kind, copy.relative_to(company.root).as_posix(), digest, text, _now(),
          "waiting" if held else "none", task["review_round"] if held else None),
     )
+    if filed is not None:
+        filed.append(approval_id)
     records.write(company.root, "approval", who=agent, what=f"requested {kind}", task_id=task["id"],
                   ended="pending", detail={"approval_id": approval_id, "draft_hash": digest,
                                            "review": "waiting" if held else "none"})
@@ -206,15 +209,51 @@ def hidden_characters(text: str) -> str:
 
 
 def file_requests(conn, company: Company, task: dict, agent: str, run_dir: Path, requests: list,
-                  outputs: list[str]) -> list[str]:
-    lines = []
-    for request in requests:
+                  outputs: list[str], limit: int | None = None) -> list[str]:
+    """File a run's requests (at most `limit`; the rest are refused). A refused one is recorded as an
+    `approval` record ended `refused` (the daily report lists it). When any is refused, the ones this run
+    did file are withdrawn too: the run goes back to its maker as a failed round, and its next run files
+    them again."""
+    lines, filed, refused = [], [], []
+
+    def refuse(why: object) -> None:
+        line = f"{REFUSED}{why}"
+        lines.append(line)
+        refused.append(line)
+        records.write(company.root, "approval", who="runner", what=line[:500], task_id=task["id"], ended="refused")
+
+    for request in requests[:limit]:
         try:
-            lines.append(file_request(conn, company, task, agent, run_dir, request, outputs))
+            lines.append(file_request(conn, company, task, agent, run_dir, request, outputs, filed))
         except (ApprovalError, OSError, ValueError) as exc:  # one bad request never stops the others
-            lines.append(f"approval request refused: {exc}")
+            refuse(exc)
+    if limit is not None and len(requests) > limit:
+        refuse(f"{len(requests) - limit} more approval requests: at most {limit} a run")
     for line in lines:
         records.write(company.root, "message", who="runner", what=line, task_id=task["id"])
+    if refused and filed:
+        lines += withdraw_filed(conn, company, task, filed, "another request of the same run was refused")
+    return lines
+
+
+REFUSED = "approval request refused: "
+
+
+def withdraw_filed(conn, company: Company, task: dict, ids: list[str], why: str) -> list[str]:
+    """Withdraw requests a run filed, held or not, while they are still pending."""
+    lines = []
+    for approval_id in ids:
+        with conn:
+            cur = conn.execute("UPDATE approvals SET state = 'denied', review = 'withdrawn', decided_by = 'runner', "
+                               "decided_at = ?, refusal = ? WHERE id = ? AND state = 'pending'",
+                               (_now(), f"withdrawn: {why}"[:500], approval_id))
+        if cur.rowcount:
+            line = f"approval request {approval_id} withdrawn: {why}"
+            records.write(company.root, "approval", who="runner", what=line, task_id=task["id"],
+                          ended="withdrawn", detail={"approval_id": approval_id})
+            records.write(company.root, "message", who="runner", what=line, task_id=task["id"])
+            _tell_owners(company, line)
+            lines.append(line)
     return lines
 
 
@@ -243,6 +282,7 @@ def withdraw_stale(conn, company: Company) -> list[str]:
     """Withdraw every held request whose task left the review cycle without a checker pass (the checker run
     failed, a person stopped, set aside, reopened or closed the task). Called before requests are listed,
     answered or counted, so such a request never waits forever or holds an agent's slot."""
+    hold_unchecked(conn)
     rows = conn.execute(
         "SELECT a.* FROM approvals a JOIN tasks t ON t.id = a.task_id WHERE a.state = 'pending' "
         "AND a.review = 'waiting' AND t.state NOT IN ('taken', 'review', 'reviewing')").fetchall()
@@ -316,7 +356,21 @@ def checker_rejected(conn, company: Company, task: dict, run_id: str,
     return lines
 
 
+def hold_unchecked(conn) -> int:
+    """Hold every pending request of a task that needs review and has no recorded checker pass: a request
+    filed by a version before the hold existed (review `none`), or one whose task got the review mark
+    later. It then waits for the checker of the task's current round and is withdrawn by the same rules as
+    a new one (decision 13). Returns how many were held."""
+    with conn:
+        cur = conn.execute(
+            "UPDATE approvals SET review = 'waiting', filed_round = (SELECT t.review_round FROM tasks t "
+            "WHERE t.id = approvals.task_id) WHERE state = 'pending' AND review = 'none' AND task_id IN "
+            "(SELECT id FROM tasks WHERE needs_review = 1)")
+    return cur.rowcount
+
+
 def _held(conn, task: dict) -> list[dict]:
+    hold_unchecked(conn)
     rows = conn.execute("SELECT * FROM approvals WHERE task_id = ? AND state = 'pending' AND review = 'waiting' "
                         "ORDER BY requested_at, id", (task["id"],)).fetchall()
     return [dict(r) for r in rows]
@@ -346,7 +400,8 @@ def decide(conn, company: Company, approval_id: str, *, who: str, approve: bool)
         raise ApprovalError(f"request {approval_id} is {WAITING}: it can be approved only after the checker "
                             "passed the round that filed it")
     if current["review"] == "withdrawn":
-        raise ApprovalError(f"request {approval_id} is withdrawn: the checker rejected the round that filed it")
+        why = (current["refusal"] or "withdrawn").removeprefix("withdrawn: ")
+        raise ApprovalError(f"request {approval_id} is withdrawn: {why}")
     # The review condition is in the update itself, so a checker reject between the read and the write wins.
     review_ok = "review <> 'waiting'" if approve else "review <> 'withdrawn'"
     row = conn.execute(

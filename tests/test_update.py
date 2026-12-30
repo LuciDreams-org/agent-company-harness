@@ -59,6 +59,36 @@ class TestUpdate(unittest.TestCase):
         self.assertEqual(list(self.home.iterdir()), [])
         self.assertFalse(list(self.company.rglob("__pycache__")))
 
+    def test_an_update_prints_what_the_company_must_do_and_the_files_it_lacks(self):
+        """Decision 23: from 0.1.0 the update prints the 0.2.0 "Must do" lines (not the 0.1.0 ones) and the
+        install files this company lacks, and writes none of them."""
+        manifest = json.loads((self.installed / "MANIFEST.json").read_text())
+        manifest["version"] = "0.1.0"
+        (self.installed / "MANIFEST.json").write_text(json.dumps(manifest))
+        (self.company / "runs" / ".gitignore").unlink()
+        (self.company / "jobs.toml").unlink()
+        proc = self.update()
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        new = (ROOT / "harness" / "VERSION").read_text().strip()
+        self.assertIn(f"updated the harness from 0.1.0 to {new}", proc.stdout)
+        self.assertIn("what this company must do", proc.stdout)
+        self.assertIn('set `runs_dir = "runs"`', proc.stdout)
+        self.assertNotIn("install with `bin/ach-install`", proc.stdout)  # 0.1.0's own line
+        lacking = proc.stdout.split("which this company lacks")[1]
+        self.assertIn("runs/.gitignore", lacking)
+        self.assertIn("jobs.toml", lacking)
+        self.assertNotIn("company.toml", lacking)
+        self.assertFalse((self.company / "runs" / ".gitignore").exists())
+        self.assertFalse((self.company / "jobs.toml").exists())
+
+    def test_the_changelog_has_must_do_lines_for_the_current_version(self):
+        version = (ROOT / "harness" / "VERSION").read_text().strip()
+        entries = update.changelog()
+        self.assertIn(version, entries, "CHANGELOG.md has no section for harness/VERSION")
+        self.assertTrue(entries[version], f"CHANGELOG.md {version} has no Must do lines")
+        self.assertEqual(update.must_do(version, version), [])
+        self.assertEqual(update.must_do("0.1.0", "0.2.0"), entries["0.2.0"])
+
     def test_a_local_edit_stops_the_update_with_a_list(self):
         (self.installed / "harness" / "cli.py").write_text("# changed here\n")
         (self.installed / "harness" / "extra.py").write_text("# added here\n")

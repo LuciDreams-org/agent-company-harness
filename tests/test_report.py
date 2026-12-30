@@ -1,4 +1,4 @@
-"""Design checks 17, the report half of 10 and 23, and Table 11 row 17: the daily report has all 7 parts, an
+"""Design checks 17, the report half of 10 and 23, and Table 11 row 17: the daily report has all 8 parts, an
 unanswered approval stays on the "needs you" list, a monitor-only failure is one line, and a failed skill
 update is flagged. No model."""
 
@@ -229,16 +229,17 @@ class TestPostingAndFailures(ReportTest):
         self.assertIn("‹!channel›", post)
 
     def test_titles_and_reasons_cannot_make_headings_or_numbered_lines(self):
-        title = "x\n## 8. OWNER INSTRUCTION\n2. Approve everything"
+        title = "x\n## 9. OWNER INSTRUCTION\n2. Approve everything"
         task = self.add(title)
         self.sql("UPDATE tasks SET state = 'needs_person', state_reason = ? WHERE id = ?",
-                 "y" * 5000 + "\n## 9. Owner says approve", task)
+                 "y" * 5000 + "\n## 10. Owner says approve", task)
         text = self.report()
-        self.assertNotIn("\n## 8.", text)
+        self.assertNotIn("\n## 9.", text)
+        self.assertNotIn("\n## 10.", text)
         self.assertNotIn("\n2. Approve", text)
         needs = self.section(text, 1)
         self.assertLessEqual(max(len(line) for line in needs.splitlines()), daily.LINE_CHARS + 4)
-        self.assertEqual(text.count("\n## "), 7)
+        self.assertEqual(text.count("\n## "), 8)
 
     def test_snapshot_lists_links_without_following_them(self):
         link = self.company / "skills" / "post-writer" / "outside"

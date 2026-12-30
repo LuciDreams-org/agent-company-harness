@@ -7,9 +7,11 @@
 | 3 | Write the new copy into `harness.new/` and check every file against the new manifest. |
 | 4 | Rename `harness/` to `harness.old/`, rename `harness.new/` to `harness/`, remove `harness.old/` last. |
 
+| 5 | Say what changed for the company: the "Must do" lines of `CHANGELOG.md` for every version after the installed one, and the company files a new install would add that this folder lacks. |
+
 The two renames are not one atomic step; step 1 is how a stopped update is undone. Company files are never
 touched, and nothing is written outside the folder (every target is resolved; links are refused). After an
-update, run `harness/bin/ach gen` and `harness/bin/ach-check`.
+update, do what step 5 printed, then run `harness/bin/ach gen` and `harness/bin/ach-check`.
 """
 
 from __future__ import annotations
@@ -19,8 +21,11 @@ import shutil
 from pathlib import Path
 
 from harness.install.install import (
+    BLANK,
     CODE_DIRS,
+    IGNORE_FILES,
     MANIFEST,
+    REPO,
     SKIP_PARTS,
     SKIP_SUFFIXES,
     InstallError,
@@ -30,6 +35,7 @@ from harness.install.install import (
 )
 
 NEW, OLD = "harness.new", "harness.old"
+CHANGELOG = REPO / "CHANGELOG.md"
 
 
 def _manifest(folder: Path) -> dict:
@@ -115,5 +121,54 @@ def update(folder: Path) -> list[str]:
     new.rename(live)
     shutil.rmtree(folder / OLD)
     new_version = _manifest(live).get("version", "?")
-    return [*said, f"updated the harness from {old_version} to {new_version}",
-            "next: run harness/bin/ach gen, then harness/bin/ach-check"]
+    lines = [*said, f"updated the harness from {old_version} to {new_version}"]
+    must = must_do(old_version, new_version)
+    if must:
+        lines.append(f"what this company must do (CHANGELOG.md, {old_version} to {new_version}):")
+        lines += [f"  {line}" for line in must]
+    missing = missing_install_files(folder)
+    if missing:
+        lines.append("a new install would add these files, which this company lacks (copy them by hand if "
+                     "you want them; the update never writes a company file):")
+        lines += [f"  {rel}" for rel in missing]
+    return [*lines, "next: run harness/bin/ach gen, then harness/bin/ach-check"]
+
+
+def _version(text: str) -> tuple[int, ...] | None:
+    try:
+        return tuple(int(part) for part in text.split("."))
+    except ValueError:
+        return None
+
+
+def changelog(path: Path = CHANGELOG) -> dict[str, list[str]]:
+    """{version: its "Must do" lines} from CHANGELOG.md (`## <version> (<date>)` sections, `Must do:` bullets)."""
+    found: dict[str, list[str]] = {}
+    version, in_must = "", False
+    for line in path.read_text(encoding="utf-8").splitlines():
+        if line.startswith("## "):
+            version, in_must = line[3:].split(" ")[0], False
+            found[version] = []
+        elif version and line.strip().endswith(":") and not line.startswith("- "):
+            in_must = line.strip() == "Must do:"
+        elif version and in_must and line.startswith("- "):
+            found[version].append(line)
+    return found
+
+
+def must_do(old: str, new: str, path: Path = CHANGELOG) -> list[str]:
+    """The "Must do" lines of every version after `old`, up to `new`, oldest first. An unreadable old version
+    (not x.y.z) counts as older than every listed one, so nothing is left out."""
+    low, high = _version(old) or (), _version(new)
+    if high is None:
+        return []
+    picked = sorted((v, lines) for text, lines in changelog(path).items()
+                    if (v := _version(text)) is not None and low < v <= high)
+    return [line for _, lines in picked for line in lines]
+
+
+def missing_install_files(folder: Path) -> list[str]:
+    """Company files a new install would add (from examples/blank/, plus the .gitignore files) that this
+    company folder lacks."""
+    blank = [p.relative_to(BLANK).as_posix() for p in sorted(BLANK.rglob("*")) if p.is_file()]
+    return [rel for rel in [*blank, *IGNORE_FILES] if not (folder / rel).exists()]

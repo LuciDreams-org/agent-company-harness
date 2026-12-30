@@ -306,7 +306,8 @@ Both are scripts. Neither is an agent. There is no separate `ceo` agent: the own
 4. every agent file and skill file that changed since the day before;
 5. every new note, and every skill update with the result of its same-night check;
 6. routing decisions and savings, when the model router is on;
-7. any update that failed its check.
+7. any update that failed its check;
+8. every approval request refused at filing or withdrawn, with its task and reason. A run with a refused request does not close as done: it goes back to its maker as one failed round (`docs/DECISIONS.md`, decision 22).
 
 The report goes through the chat tool adapter. In a company that already has a daily digest, the "needs you" list is a section of it.
 

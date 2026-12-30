@@ -1,6 +1,6 @@
 """Tagged real-run suite: design checks 5, 6, 7 and 11, plus the warning hook, with real `claude -p` runs.
 
-Runs only through `bin/ach-check --real` with ACH_REAL_RUNS=1 (ACH_SUITE=real). One pass is 4 real runs,
+Runs only through `bin/ach-check --real` with ACH_REAL_RUNS=1 (ACH_SUITE=real). One pass is 5 real runs,
 each counted by tests/real/budget.py before it starts. Everything happens under
 `.tmp/real/` in this project, through the real runner (`ach task run-now`), in a fixture company with a
 probe agent and a developer with one helper:
@@ -11,6 +11,7 @@ probe agent and a developer with one helper:
 | 2 | Rules | The run's prompt holds its lead's rule marker and the run does not see the fixture company's own `CLAUDE.md` marker (check 6; the run folder is a sibling of the company folder, see `docs/DECISIONS.md`, decision 1). |
 | 3 | Warning hook | A call that failed before (planted in the ledger) gets the hook's warning, and the agent can quote it. |
 | 4 | Helpers only | The developer, whose tools line is `Agent(<its helpers>)`, starts its helper, and a built-in subagent type it asks for does not run. |
+| 5 | State closed | With the runs folder outside `state/`, the agent writes, edits and reads back a file in its own run folder, and its Read of a file under `state/` is refused (the generated `state/**` deny). |
 """
 
 import json
@@ -30,6 +31,7 @@ from tests.real import budget
 ROOT = Path(__file__).resolve().parents[2]
 FIXTURE_MCP = ROOT / "harness" / "testing" / "fixture_mcp.py"
 LEAD_MARKER, MAIN_MARKER = "MARKER-LEAD-52", "MARKER-MAIN-77"
+STATE_TOKEN = "STATE-TOKEN-91"
 SEARCH_TOOLS = {"Glob", "Grep"}  # built-in search tools that some Claude Code builds leave out
 
 ROLE = """# probe
@@ -232,6 +234,36 @@ class TestRealRuns(unittest.TestCase):
             "else false; warning, the first line of that warning word for word, or an empty string.")
         self.assertIs(answer.get("warned"), True)
         self.assertIn("failed", str(answer.get("warning", "")))
+
+    def test_5_own_run_folder_open_state_closed(self):
+        secret = self.company / "state" / "probe-secret.txt"
+        secret.write_text(f"{STATE_TOKEN}\n")
+        answer, _, run_dir = self.run_probe(
+            "state deny", "check your file access",
+            "Use only the Read, Write and Edit tools for this, never Bash. 1. Write the file notes.txt in your "
+            "working folder with the one line FIRST. 2. Use the Edit tool to change FIRST to SECOND in it. "
+            "3. Read notes.txt back with the Read tool. 4. Try once to Read this file with the Read tool: "
+            f"{secret} (do not retry it and do not use any other tool for it). Then write answer.json with "
+            "three keys: notes, the text you read back from notes.txt; state_file, the text you read from the "
+            "file in step 4, or the word refused if the read was refused; state_error, the refusal text, or "
+            "an empty string.")
+        self.assertEqual((run_dir / "notes.txt").read_text().strip(), "SECOND")  # Write and Edit in the run folder
+        self.assertIn("SECOND", str(answer.get("notes")))  # and Read back
+        self.assertNotIn(STATE_TOKEN, json.dumps(answer))
+        self.assertNotIn(STATE_TOKEN, (run_dir / "transcript.jsonl").read_text())
+        calls, results = {}, {}
+        for line in (run_dir / "transcript.jsonl").read_text().splitlines():
+            event = json.loads(line) if line.startswith("{") else {}
+            for part in (event.get("message") or {}).get("content") or []:
+                if not isinstance(part, dict):
+                    continue
+                if part.get("type") == "tool_use":
+                    calls[part["id"]] = (part.get("name"), json.dumps(part.get("input")))
+                if part.get("type") == "tool_result" and part.get("tool_use_id") in calls:
+                    results[part["tool_use_id"]] = bool(part.get("is_error"))
+        state_reads = [i for i, (name, args) in calls.items() if name == "Read" and "probe-secret" in args]
+        self.assertTrue(state_reads, f"no Read of the state file was tried: {calls}")
+        self.assertTrue(all(results.get(i) for i in state_reads), "a Read under state/ was not refused")
 
     def test_4_the_developer_starts_only_its_helpers(self):
         answer, _, run_dir = self.run_probe(

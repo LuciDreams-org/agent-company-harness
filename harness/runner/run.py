@@ -307,8 +307,12 @@ def finish_maker(conn, company: Company, task: dict, run_id: str, run_dir: Path,
                      f"check {check} had nothing to look at: a person must confirm", run_id)
     if task["needs_review"]:
         _remember_work(company, task["id"], run_dir, result)  # before the state change: the checker needs it
-        # Filed before the state change too: a checker started by another tick then always finds them.
-        _file_result_approvals(conn, company, task, run_dir, result)
+    # Filed before the state change too: a checker started by another tick then always finds them.
+    refused = _file_result_approvals(conn, company, task, run_dir, result)
+    if refused:  # the owner would never learn the action was not filed: back to the maker, one failed round
+        return _fail(conn, company, task, run_id, f"{len(refused)} approval request(s) refused: "
+                                                  f"{refused[0].removeprefix(requests.REFUSED)}"[:400])
+    if task["needs_review"]:
         return _move(conn, company, task, "review", f"check {check} passed; waiting for the checker", run_id)
     return _move(conn, company, task, "done", f"check {check} passed", run_id)
 
@@ -400,18 +404,27 @@ def _run(conn, company: Company, task: dict, checker: bool) -> RunOutcome:
         if len(new_tasks) > MAX_NEW_TASKS:
             records.write(company.root, "message", who="runner", task_id=task["id"],
                           what=f"{len(new_tasks) - MAX_NEW_TASKS} more new tasks refused: at most {MAX_NEW_TASKS} a run")
-    # A maker's run reaches "review" only through finish_maker, which files the requests before that move.
-    # A task that needs review and did not reach the checker files nothing: no checker would judge it.
-    if not checker and exit_code == 0 and state in counted and state != "review" and not task["needs_review"]:
+    # A maker's run reaches "review" or "done" only through finish_maker, which files the requests before
+    # that move. A task that needs review and did not reach the checker files nothing: no checker would
+    # judge it. "open" is a failed round (a refused request among them): its next run files again.
+    if (not checker and exit_code == 0 and state in counted and state not in ("review", "done", "open")
+            and not task["needs_review"]):
         _file_result_approvals(conn, company, task, run_dir, result)
     return RunOutcome(task["id"], run_id, exit_code, duration, state, reason, result)
 
 
-def _file_result_approvals(conn, company: Company, task: dict, run_dir: Path, result: dict) -> None:
+def _file_result_approvals(conn, company: Company, task: dict, run_dir: Path, result: dict) -> list[str]:
+    """File the result's approval requests; returns the refusal lines (empty when all were filed)."""
     wanted = result.get("approval_requests")
-    if isinstance(wanted, list) and wanted:
-        outputs = result.get("outputs") if isinstance(result.get("outputs"), list) else []
-        _file_approvals(conn, company, task, task["agent"], run_dir, wanted, [o for o in outputs if isinstance(o, str)])
+    if wanted is None or wanted == []:
+        return []
+    if not isinstance(wanted, list):
+        line = f"{requests.REFUSED}approval_requests must be a list"
+        records.write(company.root, "approval", who="runner", what=line, task_id=task["id"], ended="refused")
+        return [line]
+    outputs = result.get("outputs") if isinstance(result.get("outputs"), list) else []
+    return _file_approvals(conn, company, task, task["agent"], run_dir, wanted,
+                           [o for o in outputs if isinstance(o, str)])
 
 
 def _copy_routing(company: Company, task_id: str, run_id: str, started: datetime) -> None:
@@ -435,16 +448,16 @@ def _remember_run(company: Company, agent: str, task_id: str, run_id: str, facts
 
 
 def _file_approvals(conn, company: Company, task: dict, agent: str, run_dir: Path, wanted: list,
-                    outputs: list[str]) -> None:
-    """File the run's approval requests. A failure here is noted on the task; the run's own result stands."""
+                    outputs: list[str]) -> list[str]:
+    """File the run's approval requests. Returns the refusal lines; each is noted on the task and recorded."""
     try:
-        requests.file_requests(conn, company, task, agent, run_dir, wanted[:MAX_APPROVALS], outputs)
-    except Exception as exc:  # noqa: BLE001 (the task's state is already set; a person reads the note)
-        records.write(company.root, "message", who="runner", task_id=task["id"],
-                      what=f"approval requests not filed: {type(exc).__name__}: {exc}"[:300])
-    if len(wanted) > MAX_APPROVALS:
-        records.write(company.root, "message", who="runner", task_id=task["id"],
-                      what=f"{len(wanted) - MAX_APPROVALS} more approval requests refused: at most {MAX_APPROVALS} a run")
+        lines = requests.file_requests(conn, company, task, agent, run_dir, wanted, outputs, MAX_APPROVALS)
+    except Exception as exc:  # noqa: BLE001 (a person reads the note; the round fails)
+        line = f"{requests.REFUSED}{type(exc).__name__}: {exc}"[:300]
+        records.write(company.root, "message", who="runner", task_id=task["id"], what=line)
+        records.write(company.root, "approval", who="runner", task_id=task["id"], what=line, ended="refused")
+        return [line]
+    return [ln for ln in lines if ln.startswith(requests.REFUSED)]
 
 
 def run_task(company_root: Path, task_id: str, *, checker: bool = False) -> RunOutcome:

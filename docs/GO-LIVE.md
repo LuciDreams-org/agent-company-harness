@@ -134,7 +134,9 @@ one:
    and let running tasks end (`harness/bin/ach task list --state taken` shows none): a run that starts
    during the swap could find no harness or two versions.
 2. From that checkout: `bin/ach-update <company>`. It stops with a list if a harness file inside
-   `<company>/harness/` was edited in place. It never touches a company file.
-3. Then, from `<company>`: `harness/bin/ach gen` and `harness/bin/ach-check`. Then resume the jobs.
+   `<company>/harness/` was edited in place. It never touches a company file. It prints the "Must do"
+   lines of `CHANGELOG.md` for every version after the installed one, and the install files (such as the
+   `.gitignore` files) that the company lacks.
+3. Do what it printed. Then, from `<company>`: `harness/bin/ach gen` and `harness/bin/ach-check`. Then resume the jobs.
 4. Undo: run `bin/ach-update <company>` from the checkout of the old version. If an update stops halfway,
    the next `ach-update` puts the old copy back first.

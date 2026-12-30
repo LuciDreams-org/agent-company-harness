@@ -397,7 +397,7 @@ Other behaviours with their own tests:
 | 14 | Conduct notes denied to the graded agent | `tests/test_generator.py` | 5 |
 | 15 | Failed tool call warning before a retry | `tests/test_tool_failures.py` and `tests/real/test_suite.py` (the warning reaches a real agent) | 5 |
 | 16 | Daily plan makes tasks and calls no model | `tests/test_plan.py` | 6 |
-| 17 | Daily report has all 7 parts | `tests/test_report.py` | 6 |
+| 17 | Daily report has all 8 parts | `tests/test_report.py` | 6 |
 | 18 | Install: empty folder, existing project with `--into`, refusal cases; update keeps company files and refuses edited harness files; nothing written outside (home folder pointed at an empty folder, parent folder listed before and after) | `tests/test_install.py` | 2, 7 |
 | 19 | Integrations off change nothing in the run; each one on adds exactly its entries | `tests/test_integrations.py` | 7 |
 | 20 | Hand-off task: open, status file changed, done on the next tick | `tests/test_handoff.py` | 3 |
